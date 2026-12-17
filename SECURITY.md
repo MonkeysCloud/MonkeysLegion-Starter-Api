@@ -1,3 +1,3 @@
 # Security
 
-This is an unpublished starter candidate. Report security issues directly to MonkeysCloud maintainers through a private channel. Do not open a public issue or include credentials. There is no production support commitment for this candidate.
+Report suspected vulnerabilities privately through this repository’s **Security → Report a vulnerability** form. Do not open public issues for vulnerabilities or include real credentials, tokens, or personal data.
