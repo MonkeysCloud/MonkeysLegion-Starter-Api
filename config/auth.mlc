@@ -12,11 +12,12 @@ auth {
     access_ttl      = 1800      # 30 minutes
     refresh_ttl     = 604800    # 7 days
 
-    # Public paths (bypass authentication)
-    # Use "*" to disable auth entirely (dev mode)
-    public_paths = [
-        "*"
-    ]
+    users {
+        password_column = "password_hash"
+    }
+
+    # These endpoints are handled by the starter's credential flow.
+    public_paths = ["/api/v2/auth/login", "/api/v2/auth/register", "/api/v2/auth/refresh", "/api/v2/auth/two-factor"]
 
     # ─── Optional Settings (uncomment to customize) ───────────────────────────
 
