@@ -13,6 +13,8 @@ use MonkeysLegion\Auth\Service\AuthService;
 use MonkeysLegion\Auth\Service\JwtService;
 use MonkeysLegion\Auth\Service\PasswordHasher;
 use MonkeysLegion\Auth\Storage\InMemoryTokenStorage;
+use MonkeysLegion\Auth\RateLimit\InMemoryRateLimiter;
+use MonkeysLegion\Auth\TwoFactor\TotpProvider;
 use MonkeysLegion\Database\Contracts\ConnectionInterface;
 use MonkeysLegion\DI\Container;
 use MonkeysLegion\Framework\Auth\DatabaseUserProvider;
@@ -27,6 +29,7 @@ use MonkeysLegion\Session\Drivers\FileDriver;
 use MonkeysLegion\Session\Middleware\SessionMiddleware;
 use MonkeysLegion\Session\SessionManager;
 use PDO;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -36,7 +39,13 @@ use Psr\Log\NullLogger;
 
 final class AuthPipelineTest extends TestCase
 {
-    public function testRouterAndSessionCsrfWrapTheTokenLifecycle(): void
+    public static function accountModes(): array
+    {
+        return ['password only' => [false], 'enrolled TOTP' => [true]];
+    }
+
+    #[DataProvider('accountModes')]
+    public function testRouterAndSessionCsrfWrapTheTokenLifecycle(bool $enrolled): void
     {
         if (!defined(JwtService::class . '::TYPE_ACCESS') || !class_exists(SessionCsrfMiddleware::class)
             || !in_array('sqlite', PDO::getAvailableDrivers(), true)) {
@@ -46,19 +55,26 @@ final class AuthPipelineTest extends TestCase
         self::assertTrue(mkdir($dir, 0700));
         try {
             $db = new PDO('sqlite::memory:');
-            $db->exec('CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, name TEXT, password_hash TEXT, token_version INTEGER)');
+            $db->exec('CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, name TEXT, password_hash TEXT, token_version INTEGER, two_factor_secret TEXT)');
             $password = 'Fixture-' . bin2hex(random_bytes(10));
-            $db->prepare('INSERT INTO users VALUES (1, ?, ?, ?, 1)')->execute([
-                'member@example.test', 'Member', password_hash($password, PASSWORD_BCRYPT, ['cost' => 4]),
+            $totp = new TotpProvider();
+            $secret = $enrolled ? $totp->generateSecret() : null;
+            $db->prepare('INSERT INTO users VALUES (1, ?, ?, ?, 1, ?)')->execute([
+                'member@example.test', 'Member', password_hash($password, PASSWORD_BCRYPT, ['cost' => 4]), $secret,
             ]);
             $connection = $this->createStub(ConnectionInterface::class);
             $connection->method('pdo')->willReturn($db);
             $users = $this->createStub(UserRepository::class);
+            $state = new InMemoryTokenStorage();
             $auth = new AuthService(
                 users: new DatabaseUserProvider($connection, passwordColumn: 'password_hash'),
                 hasher: new PasswordHasher(algorithm: PASSWORD_BCRYPT, bcryptCost: 4),
                 jwt: new JwtService(bin2hex(random_bytes(32))),
-                tokenStorage: new InMemoryTokenStorage(),
+                tokenStorage: $state,
+                rateLimiter: new InMemoryRateLimiter(),
+                twoFactor: $totp,
+                challengeReplayStore: $state,
+                totpReplayStore: $state,
             );
             $router = new Router(new RouteCollection());
             $router->setContainer(new Container([
@@ -103,7 +119,19 @@ final class AuthPipelineTest extends TestCase
             self::assertSame(419, $send($login->withoutHeader('X-CSRF-Token'))->getStatusCode());
             self::assertSame(419, $send($login->withHeader('Origin', 'https://other.example.test'))->getStatusCode());
             $success = $send($login);
+            if ($secret !== null) {
+                self::assertSame(202, $success->getStatusCode());
+                $challenge = json_decode((string) $success->getBody(), true, flags: JSON_THROW_ON_ERROR)['data'];
+                self::assertTrue($challenge['requires_2fa']);
+                self::assertArrayNotHasKey('tokens', $challenge);
+                // Generate an authenticator code for this isolated fixture account.
+                $code = (new \ReflectionMethod($totp, 'generateCode'))->invoke($totp, $secret, intdiv(time(), 30));
+                $confirmation = $post('two-factor', ['challenge_token' => $challenge['challenge_token'], 'code' => $code]);
+                self::assertSame(419, $send($confirmation->withoutHeader('X-CSRF-Token'))->getStatusCode());
+                $success = $send($confirmation);
+            }
             self::assertSame(200, $success->getStatusCode());
+            self::assertSame('private, no-store', $success->getHeaderLine('Cache-Control'));
             $pair = json_decode((string) $success->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
             $refresh = $send($post('refresh', ['refresh_token' => $pair['refresh_token']]));
             self::assertSame(200, $refresh->getStatusCode());

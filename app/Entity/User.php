@@ -16,6 +16,7 @@ use MonkeysLegion\Entity\Attributes\Timestamps;
 use MonkeysLegion\Auth\Contract\AuthenticatableInterface;
 use MonkeysLegion\Auth\Contract\HasRolesInterface;
 use MonkeysLegion\Auth\Contract\HasPermissionsInterface;
+use MonkeysLegion\Auth\Contract\TwoFactorAuthenticatable;
 
 /**
  * User entity representing a registered user.
@@ -30,7 +31,8 @@ use MonkeysLegion\Auth\Contract\HasPermissionsInterface;
 class User implements
     AuthenticatableInterface,
     HasRolesInterface,
-    HasPermissionsInterface
+    HasPermissionsInterface,
+    TwoFactorAuthenticatable
 {
     // ── Fields ──────────────────────────────────────────────────
 
@@ -169,6 +171,22 @@ class User implements
     public function hasTwoFactorEnabled(): bool
     {
         return $this->hasTwoFactor;
+    }
+
+    public function getTwoFactorSecret(): ?string
+    {
+        return $this->two_factor_secret;
+    }
+
+    public function getRecoveryCodes(): array
+    {
+        // Recovery is unavailable until removal can be persisted and claimed atomically.
+        return [];
+    }
+
+    public function setRecoveryCodes(array $codes): void
+    {
+        throw new \LogicException('Recovery codes are not enabled for this starter candidate.');
     }
 
     // ── HasRolesInterface ──────────────────────────────────────
