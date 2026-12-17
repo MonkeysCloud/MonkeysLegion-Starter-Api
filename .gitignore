@@ -1,0 +1,69 @@
+# Composer dependencies
+/vendor/
+/composer.lock
+
+# Node / frontend dependencies
+/node_modules/
+
+# Vite build output
+/public/build/
+/public/assets/build/
+/public/hot
+
+# TypeScript build info
+*.tsbuildinfo
+
+# Build / distribution artifacts
+/build/
+/dist/
+/*.phar
+
+# Logs and runtime cache
+/var/cache/*
+!/var/cache/.gitkeep
+/var/log/*
+!/var/log/.gitkeep
+/var/sessions/*
+!/var/sessions/.gitkeep
+/var/migrations/*
+!/var/migrations/.gitkeep
+/storage/logs/*
+!/storage/logs/.gitkeep
+/storage/cache/*
+!/storage/cache/.gitkeep
+/coverage/
+
+# IDE / editor settings
+/.idea/
+/.vscode/
+/nbproject/
+/*.sublime-workspace
+/*.sublime-project
+
+# Environment files
+.env
+.env.*.local
+.env.local
+.env.testing
+
+# PHPUnit and test artifacts
+/.phpunit.cache/
+/phpunit.result.cache
+
+# Vite / npm cache
+/.vite/
+/.npm/
+
+# PHPStan cache
+/var/cache/phpstan/
+
+# Local package development repos (published on Packagist)
+/packages/
+
+# AI assistant workspace
+/.monkeyscode/
+/PLAN.md
+
+# OS-specific files
+.DS_Store
+Thumbs.db
