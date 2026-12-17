@@ -9,6 +9,14 @@ use App\Dto\CreateUserRequest;
 use App\Entity\User;
 use App\Repository\UserRepository;
 use App\Service\UserService;
+use Laminas\Diactoros\ServerRequest;
+use MonkeysLegion\Auth\Service\AuthService;
+use MonkeysLegion\Auth\Service\JwtService;
+use MonkeysLegion\Auth\Service\PasswordHasher;
+use MonkeysLegion\Auth\Storage\InMemoryTokenStorage;
+use MonkeysLegion\Auth\Contract\UserProviderInterface;
+use MonkeysLegion\Database\Contracts\ConnectionInterface;
+use MonkeysLegion\Framework\Auth\DatabaseUserProvider;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
@@ -22,6 +30,8 @@ final class AuthControllerTest extends TestCase
     private function makeController(
         ?UserRepository $repo = null,
         ?UserService $service = null,
+        ?User $account = null,
+        ?UserProviderInterface $provider = null,
     ): AuthController {
         $repo = $repo ?? $this->createMock(UserRepository::class);
 
@@ -34,16 +44,25 @@ final class AuthControllerTest extends TestCase
             );
         }
 
-        return new AuthController($repo, $service);
+        $users = $this->createStub(UserProviderInterface::class);
+        $users->method('findByEmail')->willReturn($account);
+        $users->method('findById')->willReturn($account);
+        $users->method('incrementTokenVersion')->willReturnCallback(static function () use ($account): void {
+            $account?->bumpTokenVersion();
+        });
+        return new AuthController($repo, $service, new AuthService(
+            users: $provider ?? $users,
+            hasher: new PasswordHasher(algorithm: PASSWORD_BCRYPT, bcryptCost: 4),
+            jwt: new JwtService(bin2hex(random_bytes(32))),
+            tokenStorage: new InMemoryTokenStorage(),
+        ));
     }
 
     #[Test]
     public function loginReturns401OnMissingUser(): void
     {
-        $repo = $this->createMock(UserRepository::class);
-        $repo->method('findByEmail')->willReturn(null);
-
-        $controller = $this->makeController(repo: $repo);
+        $this->requireAuthCandidate();
+        $controller = $this->makeController();
         $response = $controller->login(new LoginRequest('bad@test.com', 'password1'));
 
         $this->assertSame(401, $response->getStatusCode());
@@ -59,10 +78,9 @@ final class AuthControllerTest extends TestCase
         $user->name = 'Test';
         $user->password_hash = password_hash('correct1', PASSWORD_DEFAULT);
 
-        $repo = $this->createMock(UserRepository::class);
-        $repo->method('findByEmail')->willReturn($user);
-
-        $controller = $this->makeController(repo: $repo);
+        $this->requireAuthCandidate();
+        (new \ReflectionProperty($user, 'id'))->setValue($user, 5);
+        $controller = $this->makeController(account: $user);
         $response = $controller->login(new LoginRequest('test@test.com', 'wrong123'));
 
         $this->assertSame(401, $response->getStatusCode());
@@ -76,18 +94,31 @@ final class AuthControllerTest extends TestCase
         $user->name = 'Test';
         $user->password_hash = password_hash('correct1', PASSWORD_DEFAULT);
 
-        $ref = new \ReflectionProperty($user, 'id');
-        $ref->setValue($user, 5);
-
-        $repo = $this->createMock(UserRepository::class);
-        $repo->method('findByEmail')->willReturn($user);
-
-        $controller = $this->makeController(repo: $repo);
+        $this->requireAuthCandidate();
+        if (!in_array('sqlite', \PDO::getAvailableDrivers(), true)) {
+            self::markTestSkipped('Requires PDO SQLite.');
+        }
+        $db = new \PDO('sqlite::memory:');
+        $db->exec('CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, name TEXT, password_hash TEXT, token_version INTEGER)');
+        $db->prepare('INSERT INTO users VALUES (5, ?, ?, ?, 1)')->execute([$user->email, $user->name, $user->password_hash]);
+        $connection = $this->createStub(ConnectionInterface::class);
+        $connection->method('pdo')->willReturn($db);
+        $controller = $this->makeController(provider: new DatabaseUserProvider($connection, passwordColumn: 'password_hash'));
         $response = $controller->login(new LoginRequest('test@test.com', 'correct1'));
 
         $this->assertSame(200, $response->getStatusCode());
         $body = json_decode((string) $response->getBody(), true);
-        $this->assertSame(5, $body['data']['user_id']);
+        $pair = $body['data']['tokens'];
+        self::assertSame('no-store', $response->getHeaderLine('Cache-Control'));
+        $request = new ServerRequest();
+        $refresh = $controller->refresh($request->withParsedBody(['refresh_token' => $pair['refresh_token']]));
+        self::assertSame(200, $refresh->getStatusCode());
+        $rotated = json_decode((string) $refresh->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
+        self::assertNotSame($pair['refresh_token'], $rotated['refresh_token']);
+        self::assertSame(204, $controller->logout($request->withHeader('Authorization', 'Bearer ' . $rotated['access_token']))->getStatusCode());
+        self::assertSame(401, $controller->refresh($request->withParsedBody(['refresh_token' => $rotated['refresh_token']]))->getStatusCode());
+        self::assertSame(2, (int) $db->query('SELECT token_version FROM users')->fetchColumn());
+        self::assertNotSame($user->password_hash, $db->query('SELECT password_hash FROM users')->fetchColumn());
     }
 
     #[Test]
@@ -132,7 +163,7 @@ final class AuthControllerTest extends TestCase
         );
 
         // Override createUser to return our prepared user
-        $controller = new AuthController($repo, $service);
+        $controller = $this->makeController($repo, $service);
         $response = $controller->register(new CreateUserRequest(
             'new@test.com', 'New', 'password1',
         ));
@@ -143,15 +174,20 @@ final class AuthControllerTest extends TestCase
     }
 
     #[Test]
-    public function logoutReturns200(): void
+    public function logoutRequiresABearerToken(): void
     {
         $request = $this->createMock(ServerRequestInterface::class);
 
         $controller = $this->makeController();
         $response = $controller->logout($request);
 
-        $this->assertSame(200, $response->getStatusCode());
-        $body = json_decode((string) $response->getBody(), true);
-        $this->assertSame('Logged out successfully', $body['data']['message']);
+        self::assertSame(defined(JwtService::class . '::TYPE_ACCESS') ? 401 : 503, $response->getStatusCode());
+    }
+
+    private function requireAuthCandidate(): void
+    {
+        if (!defined(JwtService::class . '::TYPE_ACCESS')) {
+            self::markTestSkipped('Requires the local Auth release candidate.');
+        }
     }
 }

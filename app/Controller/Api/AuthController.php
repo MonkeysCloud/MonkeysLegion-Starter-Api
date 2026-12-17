@@ -1,85 +1,152 @@
 <?php
+
 declare(strict_types=1);
 
 namespace App\Controller\Api;
 
-use MonkeysLegion\Router\Attributes\Route;
-use MonkeysLegion\Router\Attributes\RoutePrefix;
-use MonkeysLegion\Router\Attributes\Middleware;
-use MonkeysLegion\Router\Attributes\Throttle;
-use MonkeysLegion\Auth\Attribute\Authenticated;
-use MonkeysLegion\Http\Message\Response;
-
-use Psr\Http\Message\ServerRequestInterface;
-
-use App\Dto\LoginRequest;
 use App\Dto\CreateUserRequest;
+use App\Dto\LoginRequest;
 use App\Repository\UserRepository;
 use App\Service\UserService;
+use MonkeysLegion\Auth\DTO\AuthResult;
+use MonkeysLegion\Auth\Exception\AccountLockedException;
+use MonkeysLegion\Auth\Exception\AuthException;
+use MonkeysLegion\Auth\Exception\RateLimitExceededException;
+use MonkeysLegion\Auth\Service\AuthService;
+use MonkeysLegion\Auth\Service\JwtService;
+use MonkeysLegion\Http\Message\Response;
+use MonkeysLegion\Router\Attributes\Middleware;
+use MonkeysLegion\Router\Attributes\Route;
+use MonkeysLegion\Router\Attributes\RoutePrefix;
+use MonkeysLegion\Router\Attributes\Throttle;
+use Psr\Http\Message\ServerRequestInterface;
 
-/**
- * Authentication API — login, register, refresh, logout.
- */
 #[RoutePrefix('/api/v2/auth')]
 #[Middleware(['cors'])]
-final class AuthController
+final readonly class AuthController
 {
     public function __construct(
-        private readonly UserRepository $users,
-        private readonly UserService $userService,
+        private UserRepository $users,
+        private UserService $userService,
+        private AuthService $auth,
     ) {}
 
-    #[Route('POST', '/login', name: 'auth.login', summary: 'Authenticate user', tags: ['Auth'])]
+    #[Route('POST', '/login', name: 'auth.login')]
     #[Throttle(max: 5, per: 60)]
     public function login(LoginRequest $dto): Response
     {
-        $user = $this->users->findByEmail($dto->email);
-
-        if ($user === null || !password_verify($dto->password, $user->password_hash)) {
-            return Response::json([
-                'error' => 'Invalid credentials',
-            ], 401);
+        if (!$this->available()) {
+            return self::unavailable();
         }
-
-        // In production: generate JWT via AuthService
-        return Response::json([
-            'data' => [
-                'message' => 'Login successful',
-                'user_id' => $user->id,
-            ],
-        ]);
+        try {
+            return self::loginResult($this->auth->login(strtolower(trim($dto->email)), $dto->password));
+        } catch (AuthException $error) {
+            return self::rejected($error);
+        }
     }
 
-    #[Route('POST', '/register', name: 'auth.register', summary: 'Register new user', tags: ['Auth'])]
+    #[Route('POST', '/two-factor', name: 'auth.two-factor')]
+    #[Throttle(max: 5, per: 60)]
+    public function twoFactor(ServerRequestInterface $request): Response
+    {
+        if (!$this->available()) {
+            return self::unavailable();
+        }
+        $token = self::bodyString($request, 'challenge_token', 8192);
+        $code = self::bodyString($request, 'code', 128);
+        if ($token === null || $code === null) {
+            return self::reply(['error' => 'Invalid challenge submission.'], 422);
+        }
+        try {
+            return self::loginResult($this->auth->verify2FA($token, $code));
+        } catch (AuthException $error) {
+            return self::rejected($error);
+        }
+    }
+
+    #[Route('POST', '/refresh', name: 'auth.refresh')]
+    #[Throttle(max: 10, per: 60)]
+    public function refresh(ServerRequestInterface $request): Response
+    {
+        if (!$this->available()) {
+            return self::unavailable();
+        }
+        $token = self::bodyString($request, 'refresh_token', 8192);
+        if ($token === null) {
+            return self::reply(['error' => 'Refresh token is required.'], 422);
+        }
+        try {
+            return self::reply(['data' => ['tokens' => $this->auth->refresh($token)->toArray()]], 200);
+        } catch (AuthException $error) {
+            return self::rejected($error);
+        }
+    }
+
+    #[Route('POST', '/register', name: 'auth.register')]
     #[Throttle(max: 3, per: 60)]
     public function register(CreateUserRequest $dto): Response
     {
-        $existing = $this->users->findByEmail($dto->email);
-
-        if ($existing !== null) {
-            return Response::json([
-                'error'   => 'Validation failed',
-                'details' => ['email' => 'Email already registered'],
-            ], 422);
+        if ($this->users->findByEmail($dto->email) !== null) {
+            return self::reply(['error' => 'Validation failed', 'details' => ['email' => 'Email already registered']], 422);
         }
-
         $user = $this->userService->createUser($dto);
-
-        return Response::json([
-            'data' => [
-                'message' => 'Registration successful',
-                'email'   => $user->email,
-            ],
-        ], 201);
+        return self::reply(['data' => ['message' => 'Registration successful', 'email' => $user->email]], 201);
     }
 
-    #[Route('POST', '/logout', name: 'auth.logout', summary: 'Logout user', tags: ['Auth'])]
-    #[Authenticated]
+    #[Route('POST', '/logout', name: 'auth.logout')]
+    #[Throttle(max: 10, per: 60)]
     public function logout(ServerRequestInterface $request): Response
     {
-        // In production: invalidate JWT, bump token version, etc.
-        return Response::json([
-            'data' => ['message' => 'Logged out successfully'],
-        ]);
+        if (!$this->available()) {
+            return self::unavailable();
+        }
+        $header = $request->getHeaderLine('Authorization');
+        if (strlen($header) > 8200 || preg_match('/\ABearer ([A-Za-z0-9_.-]+)\z/i', $header, $match) !== 1
+            || $this->auth->getUserFromToken($match[1]) === null) {
+            return self::reply(['error' => 'Invalid credentials'], 401);
+        }
+        // A version bump invalidates the refresh family too; do not advertise single-device logout.
+        $this->auth->logout($match[1], allDevices: true);
+        return Response::noContent()->withHeader('Cache-Control', 'no-store');
+    }
+
+    private function available(): bool
+    {
+        return defined(JwtService::class . '::TYPE_ACCESS');
+    }
+
+    private static function unavailable(): Response
+    {
+        return self::reply(['error' => 'The compatible Auth candidate is not installed.'], 503);
+    }
+
+    private static function bodyString(ServerRequestInterface $request, string $key, int $max): ?string
+    {
+        $body = $request->getParsedBody();
+        $value = is_array($body) ? ($body[$key] ?? null) : null;
+        return is_string($value) && $value !== '' && strlen($value) <= $max ? $value : null;
+    }
+
+    private static function loginResult(AuthResult $result): Response
+    {
+        if ($result->requires2FA) {
+            return self::reply(['data' => $result->toArray()], 202);
+        }
+        return $result->success && $result->tokens !== null
+            ? self::reply(['data' => $result->toArray()], 200)
+            : self::reply(['error' => 'Invalid credentials'], 401);
+    }
+
+    private static function rejected(AuthException $error): Response
+    {
+        if ($error instanceof RateLimitExceededException || $error instanceof AccountLockedException) {
+            return self::reply(['error' => 'Too many requests'], 429);
+        }
+        return self::reply(['error' => 'Invalid credentials'], 401);
+    }
+
+    private static function reply(array $body, int $status): Response
+    {
+        return Response::json($body, $status)->withHeader('Cache-Control', 'no-store');
     }
 }
