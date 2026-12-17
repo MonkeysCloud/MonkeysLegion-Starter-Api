@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Controller\Api;
 
 use App\Service\TotpEnrollment;
+use MonkeysLegion\Auth\Contract\ChallengeReplayStoreInterface;
 use MonkeysLegion\Auth\Contract\RateLimiterInterface;
+use MonkeysLegion\Auth\Contract\TotpReplayStoreInterface;
 use MonkeysLegion\Auth\Exception\AuthException;
 use MonkeysLegion\Auth\Service\AuthService;
 use MonkeysLegion\Auth\Service\JwtService;
@@ -17,21 +19,38 @@ use Psr\Http\Message\ServerRequestInterface;
 #[RoutePrefix('/api/v2/auth/two-factor/enrollment')]
 final readonly class TotpEnrollmentController
 {
-    public function __construct(private AuthService $auth, private TotpEnrollment $enrollment, private RateLimiterInterface $limiter) {}
+    public function __construct(
+        private AuthService $auth,
+        private TotpEnrollment $enrollment,
+        private RateLimiterInterface $limiter,
+        private ChallengeReplayStoreInterface $replay,
+    ) {}
 
     #[Route('POST', '/begin', name: 'auth.totp.begin')]
     public function begin(ServerRequestInterface $request): Response
     {
-        return $this->handle($request, false);
+        return $this->handle($request, 'begin');
     }
 
     #[Route('POST', '/confirm', name: 'auth.totp.confirm')]
     public function confirm(ServerRequestInterface $request): Response
     {
-        return $this->handle($request, true);
+        return $this->handle($request, 'confirm');
     }
 
-    private function handle(ServerRequestInterface $request, bool $confirm): Response
+    #[Route('POST', '/recovery-codes', name: 'auth.totp.recovery')]
+    public function regenerateRecoveryCodes(ServerRequestInterface $request): Response
+    {
+        return $this->handle($request, 'regenerate');
+    }
+
+    #[Route('POST', '/disable', name: 'auth.totp.disable')]
+    public function disable(ServerRequestInterface $request): Response
+    {
+        return $this->handle($request, 'disable');
+    }
+
+    private function handle(ServerRequestInterface $request, string $operation): Response
     {
         if (!defined(JwtService::class . '::TYPE_ACCESS')) {
             return self::reply(['error' => 'Enrollment is not available.'], 503);
@@ -58,7 +77,18 @@ final readonly class TotpEnrollmentController
             return self::reply(['error' => 'Invalid enrollment submission.'], 422);
         }
         $result = null;
-        if ($confirm) {
+        if ($operation === 'regenerate' || $operation === 'disable') {
+            if (!$this->replay instanceof TotpReplayStoreInterface) {
+                return self::reply(['error' => 'TOTP management is not available.'], 503);
+            }
+            if (is_string($data['password'] ?? null) && is_string($data['code'] ?? null)) {
+                $codes = $this->enrollment->manage($id, $version, $data['password'], $data['code'], $operation === 'disable', $this->replay);
+                if ($codes !== null) {
+                    return $operation === 'disable' ? Response::noContent()->withHeader('Cache-Control', 'no-store')
+                        : self::reply(['data' => ['recovery_codes' => $codes]], 200);
+                }
+            }
+        } elseif ($operation === 'confirm') {
             if (is_string($data['setup_token'] ?? null) && is_string($data['code'] ?? null)) {
                 $codes = $this->enrollment->confirm($id, $version, $data['setup_token'], $data['code']);
                 $result = $codes === null ? null : ['recovery_codes' => $codes];
@@ -66,7 +96,7 @@ final readonly class TotpEnrollmentController
         } elseif (is_string($data['password'] ?? null) && $data['password'] !== '' && strlen($data['password']) <= 72) {
             $result = $this->enrollment->begin($id, $version, $data['password']);
         }
-        return $result === null ? self::reply(['error' => 'Enrollment could not be completed.'], 422)
+        return $result === null ? self::reply(['error' => 'Two-factor action could not be completed.'], 422)
             : self::reply(['data' => $result], 200);
     }
 

@@ -88,7 +88,7 @@ final class AuthPipelineTest extends TestCase
                 Encrypter::class => $encrypter,
                 TotpEnrollmentController::class => new TotpEnrollmentController($auth, new TotpEnrollment(
                     $connection, new PasswordHasher(algorithm: PASSWORD_BCRYPT, bcryptCost: 4), $totp, $encrypter,
-                ), new InMemoryRateLimiter()),
+                ), new InMemoryRateLimiter(), $state),
                 AuthController::class => new AuthController($users, new UserService(
                     $users, $this->createStub(EventDispatcherInterface::class), new NullLogger(),
                 ), $auth),
@@ -180,6 +180,39 @@ final class AuthPipelineTest extends TestCase
                 self::assertSame(7, (int) $db->query('SELECT COUNT(*) FROM auth_totp_recovery_codes')->fetchColumn());
                 self::assertSame(401, $signIn()->getStatusCode());
                 $pair = json_decode((string) $recovered->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
+                $step = intdiv(time(), 30);
+                $generator = new \ReflectionMethod($totp, 'generateCode');
+                $freshCode = $generator->invoke($totp, $query['secret'], $step);
+                $manage = static fn (string $operation, string $access, string $proof, string $currentPassword): ServerRequest =>
+                    $post('two-factor/enrollment/' . $operation, ['password' => $currentPassword, 'code' => $proof])
+                        ->withHeader('Authorization', 'Bearer ' . $access);
+                $regenerate = $manage('recovery-codes', $pair['access_token'], $freshCode, $password);
+                self::assertSame(419, $send($regenerate->withoutHeader('X-CSRF-Token'))->getStatusCode());
+                self::assertSame(422, $send($manage('recovery-codes', $pair['access_token'], $freshCode, 'incorrect'))->getStatusCode());
+                $replacement = $send($regenerate);
+                self::assertSame(200, $replacement->getStatusCode());
+                $newCodes = json_decode((string) $replacement->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['recovery_codes'];
+                self::assertCount(8, $newCodes);
+                self::assertSame(401, $send($regenerate)->getStatusCode());
+
+                $recoverWith = static function (string $recovery) use ($send, $login, $post): ResponseInterface {
+                    $response = $send($login);
+                    self::assertSame(202, $response->getStatusCode());
+                    $challenge = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['challenge_token'];
+                    return $send($post('two-factor', ['challenge_token' => $challenge, 'code' => $recovery]));
+                };
+                self::assertSame(401, $recoverWith($codes[1])->getStatusCode());
+                $newLogin = $recoverWith($newCodes[0]);
+                self::assertSame(200, $newLogin->getStatusCode());
+                $active = json_decode((string) $newLogin->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens']['access_token'];
+                self::assertSame(422, $send($manage('disable', $active, $freshCode, $password))->getStatusCode());
+                $nextCode = $generator->invoke($totp, $query['secret'], $step + 1);
+                self::assertSame(204, $send($manage('disable', $active, $nextCode, $password))->getStatusCode());
+                self::assertNull($db->query('SELECT two_factor_secret FROM users')->fetchColumn());
+                self::assertSame(0, (int) $db->query('SELECT COUNT(*) FROM auth_totp_recovery_codes')->fetchColumn());
+                $passwordLogin = $send($login);
+                self::assertSame(200, $passwordLogin->getStatusCode());
+                $pair = json_decode((string) $passwordLogin->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
             }
             $refresh = $send($post('refresh', ['refresh_token' => $pair['refresh_token']]));
             self::assertSame(200, $refresh->getStatusCode());

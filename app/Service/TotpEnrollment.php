@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use MonkeysLegion\Auth\Contract\TotpReplayStoreInterface;
 use MonkeysLegion\Auth\Service\PasswordHasher;
 use MonkeysLegion\Auth\TwoFactor\TotpProvider;
 use MonkeysLegion\Database\Contracts\ConnectionInterface;
@@ -75,14 +76,7 @@ final readonly class TotpEnrollment
                 $db->rollBack();
                 return null;
             }
-            $db->prepare('DELETE FROM auth_totp_recovery_codes WHERE user_id = ?')->execute([$id]);
-            $insert = $db->prepare('INSERT INTO auth_totp_recovery_codes (user_id, digest) VALUES (?, ?)');
-            $codes = [];
-            for ($i = 0; $i < 8; ++$i) {
-                $code = strtoupper(bin2hex(random_bytes(16)));
-                $insert->execute([$id, hash('sha256', $code)]);
-                $codes[] = $code;
-            }
+            $codes = self::replaceRecoveryCodes($db, $id, true);
             if (!$db->commit()) {
                 throw new \RuntimeException('Could not commit enrollment.');
             }
@@ -93,5 +87,77 @@ final readonly class TotpEnrollment
             }
             throw $error;
         }
+    }
+
+    /** @return list<string>|null Null on rejection; an empty list on successful disable. */
+    public function manage(
+        int $id,
+        int $version,
+        #[\SensitiveParameter] string $password,
+        #[\SensitiveParameter] string $code,
+        bool $disable,
+        TotpReplayStoreInterface $replay,
+    ): ?array {
+        if ($password === '' || strlen($password) > 72 || preg_match('/\A[0-9]{6}\z/', $code) !== 1) {
+            return null;
+        }
+        $db = $this->connection->pdo();
+        if ($db->inTransaction() || $db->getAttribute(PDO::ATTR_ERRMODE) !== PDO::ERRMODE_EXCEPTION) {
+            throw new \LogicException('TOTP management requires its own exception-mode database transaction.');
+        }
+        $lookup = $db->prepare('SELECT password_hash, two_factor_secret FROM users WHERE id = ? AND token_version = ?');
+        $lookup->execute([$id, $version]);
+        $account = $lookup->fetch(PDO::FETCH_ASSOC);
+        $lookup->closeCursor();
+        if ($account === false || !is_string($account['two_factor_secret'])
+            || !$this->passwords->verify($password, (string) $account['password_hash'])) {
+            return null;
+        }
+        $stored = $account['two_factor_secret'];
+        $secret = str_starts_with($stored, 'enc:v1:') ? $this->encrypter->decryptString(substr($stored, 7)) : $stored;
+        $step = $this->totp->matchingStep($secret, $code);
+        if ($step === null || !$replay->advanceTotpStep($id, $step)) {
+            return null;
+        }
+
+        // If the database change fails after claiming the step, require a new code on retry.
+        $db->beginTransaction();
+        try {
+            $update = $db->prepare('UPDATE users SET two_factor_secret = ?, remember_token = NULL, token_version = token_version + 1'
+                . ' WHERE id = ? AND token_version = ? AND two_factor_secret = ? AND password_hash = ?');
+            $update->execute([$disable ? null : $stored, $id, $version, $stored, $account['password_hash']]);
+            if ($update->rowCount() !== 1) {
+                $db->rollBack();
+                return null;
+            }
+            $codes = self::replaceRecoveryCodes($db, $id, !$disable);
+            $db->prepare('DELETE FROM auth_totp_enrollments WHERE user_id = ?')->execute([$id]);
+            if (!$db->commit()) {
+                throw new \RuntimeException('Could not commit the TOTP change.');
+            }
+            return $codes;
+        } catch (\Throwable $error) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $error;
+        }
+    }
+
+    /** @return list<string> */
+    private static function replaceRecoveryCodes(PDO $db, int $id, bool $generate): array
+    {
+        $db->prepare('DELETE FROM auth_totp_recovery_codes WHERE user_id = ?')->execute([$id]);
+        if (!$generate) {
+            return [];
+        }
+        $insert = $db->prepare('INSERT INTO auth_totp_recovery_codes (user_id, digest) VALUES (?, ?)');
+        $codes = [];
+        for ($i = 0; $i < 8; ++$i) {
+            $code = strtoupper(bin2hex(random_bytes(16)));
+            $insert->execute([$id, hash('sha256', $code)]);
+            $codes[] = $code;
+        }
+        return $codes;
     }
 }
