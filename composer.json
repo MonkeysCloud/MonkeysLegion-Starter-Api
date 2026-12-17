@@ -32,7 +32,7 @@
     "prefer-stable": true,
     "require": {
         "laminas/laminas-diactoros": "^3.8",
-        "monkeyscloud/monkeyslegion": "^2.1",
+        "monkeyscloud/monkeyslegion": "^2.2",
         "monkeyscloud/monkeyslegion-queue": "^2.0.3",
         "monolog/monolog": "^3.10",
         "php": "^8.4"
