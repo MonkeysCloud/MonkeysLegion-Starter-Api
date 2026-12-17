@@ -73,7 +73,7 @@ class User implements
     #[Field(type: 'datetime', nullable: true)]
     public ?\DateTimeImmutable $email_verified_at = null;
 
-    #[Field(type: 'string', length: 255, nullable: true)]
+    #[Field(type: 'text', nullable: true)]
     #[Hidden]
     public ?string $two_factor_secret = null;
 
@@ -175,18 +175,43 @@ class User implements
 
     public function getTwoFactorSecret(): ?string
     {
-        return $this->two_factor_secret;
+        $secret = $this->two_factor_secret;
+        if ($secret !== null && str_starts_with($secret, 'enc:v1:')) {
+            return \MonkeysLegion\DI\Container::instance()
+                ->get(\MonkeysLegion\Encryption\Encrypter::class)->decryptString(substr($secret, 7));
+        }
+        return $secret;
     }
+
+    /** @var list<string> */
+    private array $recoverySnapshot = [];
 
     public function getRecoveryCodes(): array
     {
-        // Recovery is unavailable until removal can be persisted and claimed atomically.
-        return [];
+        $stmt = $this->recoveryConnection()->prepare('SELECT digest FROM auth_totp_recovery_codes WHERE user_id = ?');
+        $stmt->execute([$this->id]);
+        return $this->recoverySnapshot = $stmt->fetchAll(\PDO::FETCH_COLUMN);
     }
 
     public function setRecoveryCodes(array $codes): void
     {
-        throw new \LogicException('Recovery codes are not enabled for this starter candidate.');
+        // The Auth contract supplies the remaining digests. Delete only the single
+        // claimed digest, never overwrite another request's changes to the set.
+        $removed = array_values(array_diff($this->recoverySnapshot, $codes));
+        $this->recoverySnapshot = [];
+        if (count($removed) !== 1) {
+            throw new \MonkeysLegion\Auth\Exception\TwoFactorInvalidException();
+        }
+        $stmt = $this->recoveryConnection()->prepare('DELETE FROM auth_totp_recovery_codes WHERE user_id = ? AND digest = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND token_version = ?)');
+        $stmt->execute([$this->id, $removed[0], $this->id, $this->token_version]);
+        if ($stmt->rowCount() !== 1) {
+            throw new \MonkeysLegion\Auth\Exception\TwoFactorInvalidException();
+        }
+    }
+
+    private function recoveryConnection(): \PDO
+    {
+        return \MonkeysLegion\DI\Container::instance()->get(\MonkeysLegion\Database\Contracts\ConnectionInterface::class)->pdo();
     }
 
     // ── HasRolesInterface ──────────────────────────────────────

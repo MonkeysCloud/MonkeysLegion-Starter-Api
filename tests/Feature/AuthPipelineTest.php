@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Controller\Api\AuthController;
+use App\Controller\Api\TotpEnrollmentController;
+use App\Service\TotpEnrollment;
+use MonkeysLegion\Encryption\Encrypter;
+use MonkeysLegion\Encryption\Key\Key;
 use App\Repository\UserRepository;
 use App\Service\UserService;
 use Laminas\Diactoros\ServerRequest;
@@ -55,11 +59,12 @@ final class AuthPipelineTest extends TestCase
         self::assertTrue(mkdir($dir, 0700));
         try {
             $db = new PDO('sqlite::memory:');
-            $db->exec('CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, name TEXT, password_hash TEXT, token_version INTEGER, two_factor_secret TEXT)');
+            $db->exec('CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, name TEXT, password_hash TEXT, token_version INTEGER, two_factor_secret TEXT, remember_token TEXT)');
+            $db->exec((string) file_get_contents(dirname(__DIR__, 2) . '/database/migrations/totp-enrollment.sql'));
             $password = 'Fixture-' . bin2hex(random_bytes(10));
             $totp = new TotpProvider();
             $secret = $enrolled ? $totp->generateSecret() : null;
-            $db->prepare('INSERT INTO users VALUES (1, ?, ?, ?, 1, ?)')->execute([
+            $db->prepare('INSERT INTO users VALUES (1, ?, ?, ?, 1, ?, NULL)')->execute([
                 'member@example.test', 'Member', password_hash($password, PASSWORD_BCRYPT, ['cost' => 4]), $secret,
             ]);
             $connection = $this->createStub(ConnectionInterface::class);
@@ -77,11 +82,19 @@ final class AuthPipelineTest extends TestCase
                 totpReplayStore: $state,
             );
             $router = new Router(new RouteCollection());
-            $router->setContainer(new Container([
+            $encrypter = new Encrypter(Key::fromRaw(random_bytes(32)));
+            $container = new Container([
+                ConnectionInterface::class => $connection,
+                Encrypter::class => $encrypter,
+                TotpEnrollmentController::class => new TotpEnrollmentController($auth, new TotpEnrollment(
+                    $connection, new PasswordHasher(algorithm: PASSWORD_BCRYPT, bcryptCost: 4), $totp, $encrypter,
+                ), new InMemoryRateLimiter()),
                 AuthController::class => new AuthController($users, new UserService(
                     $users, $this->createStub(EventDispatcherInterface::class), new NullLogger(),
                 ), $auth),
-            ]));
+            ]);
+            Container::setInstance($container);
+            $router->setContainer($container);
             $router->registerMiddleware('cors', new CorsMiddleware());
             (new ControllerScanner($router))->scan(dirname(__DIR__, 2) . '/app/Controller');
             // Test-only endpoint: expose the session synchronizer token to the fixture client.
@@ -133,6 +146,41 @@ final class AuthPipelineTest extends TestCase
             self::assertSame(200, $success->getStatusCode());
             self::assertSame('private, no-store', $success->getHeaderLine('Cache-Control'));
             $pair = json_decode((string) $success->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
+            if (!$enrolled) {
+                $begin = $post('two-factor/enrollment/begin', ['password' => $password]);
+                self::assertSame(401, $send($begin)->getStatusCode());
+                $bearer = 'Bearer ' . $pair['access_token'];
+                $setup = $send($begin->withHeader('Authorization', $bearer));
+                self::assertSame(200, $setup->getStatusCode());
+                self::assertNull($db->query('SELECT two_factor_secret FROM users')->fetchColumn());
+                $data = json_decode((string) $setup->getBody(), true, flags: JSON_THROW_ON_ERROR)['data'];
+                parse_str((string) parse_url($data['provisioning_uri'], PHP_URL_QUERY), $query);
+                $code = (new \ReflectionMethod($totp, 'generateCode'))->invoke($totp, $query['secret'], intdiv(time(), 30));
+                $finish = $post('two-factor/enrollment/confirm', ['setup_token' => $data['setup_token'], 'code' => $code])
+                    ->withHeader('Authorization', $bearer);
+                $db->exec('UPDATE auth_totp_enrollments SET expires_at = 1');
+                self::assertSame(422, $send($finish)->getStatusCode());
+                self::assertNull($db->query('SELECT two_factor_secret FROM users')->fetchColumn());
+                $db->exec('UPDATE auth_totp_enrollments SET expires_at = ' . (time() + 60));
+                $finished = $send($finish);
+                self::assertSame(200, $finished->getStatusCode());
+                $codes = json_decode((string) $finished->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['recovery_codes'];
+                self::assertCount(8, $codes);
+                self::assertStringStartsWith('enc:v1:', $db->query('SELECT two_factor_secret FROM users')->fetchColumn());
+                self::assertSame(401, $send($finish)->getStatusCode());
+                self::assertSame(401, $send($post('refresh', ['refresh_token' => $pair['refresh_token']]))->getStatusCode());
+                $signIn = static function () use ($send, $login, $post, $codes): ResponseInterface {
+                    $response = $send($login);
+                    self::assertSame(202, $response->getStatusCode());
+                    $challenge = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['challenge_token'];
+                    return $send($post('two-factor', ['challenge_token' => $challenge, 'code' => $codes[0]]));
+                };
+                $recovered = $signIn();
+                self::assertSame(200, $recovered->getStatusCode());
+                self::assertSame(7, (int) $db->query('SELECT COUNT(*) FROM auth_totp_recovery_codes')->fetchColumn());
+                self::assertSame(401, $signIn()->getStatusCode());
+                $pair = json_decode((string) $recovered->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
+            }
             $refresh = $send($post('refresh', ['refresh_token' => $pair['refresh_token']]));
             self::assertSame(200, $refresh->getStatusCode());
             $rotated = json_decode((string) $refresh->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
