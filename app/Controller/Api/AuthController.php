@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Controller\Api;
 
 use App\Dto\CreateUserRequest;
-use App\Dto\LoginRequest;
 use App\Repository\UserRepository;
 use App\Service\UserService;
 use MonkeysLegion\Auth\DTO\AuthResult;
@@ -33,13 +32,23 @@ final readonly class AuthController
 
     #[Route('POST', '/login', name: 'auth.login')]
     #[Throttle(max: 5, per: 60)]
-    public function login(LoginRequest $dto): Response
+    public function login(ServerRequestInterface $request): Response
     {
         if (!$this->available()) {
             return self::unavailable();
         }
+        $email = self::bodyString($request, 'email', 254);
+        $password = self::bodyString($request, 'password', 72);
+        if ($email === null || $password === null || !filter_var(trim($email), FILTER_VALIDATE_EMAIL)) {
+            return self::reply(['error' => 'Invalid login submission.'], 422);
+        }
+        $ip = $request->getAttribute('client_ip', $request->getServerParams()['REMOTE_ADDR'] ?? null);
         try {
-            return self::loginResult($this->auth->login(strtolower(trim($dto->email)), $dto->password));
+            return self::loginResult($this->auth->login(
+                strtolower(trim($email)),
+                $password,
+                is_string($ip) && filter_var($ip, FILTER_VALIDATE_IP) ? $ip : null,
+            ));
         } catch (AuthException $error) {
             return self::rejected($error);
         }

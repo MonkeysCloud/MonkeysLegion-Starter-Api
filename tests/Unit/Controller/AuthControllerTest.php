@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace Tests\Unit\Controller;
 
 use App\Controller\Api\AuthController;
-use App\Dto\LoginRequest;
 use App\Dto\CreateUserRequest;
 use App\Entity\User;
 use App\Repository\UserRepository;
@@ -63,7 +62,7 @@ final class AuthControllerTest extends TestCase
     {
         $this->requireAuthCandidate();
         $controller = $this->makeController();
-        $response = $controller->login(new LoginRequest('bad@test.com', 'password1'));
+        $response = $controller->login(new ServerRequest()->withParsedBody(['email' => 'bad@test.com', 'password' => 'password1']));
 
         $this->assertSame(401, $response->getStatusCode());
         $body = json_decode((string) $response->getBody(), true);
@@ -81,7 +80,7 @@ final class AuthControllerTest extends TestCase
         $this->requireAuthCandidate();
         (new \ReflectionProperty($user, 'id'))->setValue($user, 5);
         $controller = $this->makeController(account: $user);
-        $response = $controller->login(new LoginRequest('test@test.com', 'wrong123'));
+        $response = $controller->login(new ServerRequest()->withParsedBody(['email' => 'test@test.com', 'password' => 'wrong123']));
 
         $this->assertSame(401, $response->getStatusCode());
     }
@@ -104,7 +103,7 @@ final class AuthControllerTest extends TestCase
         $connection = $this->createStub(ConnectionInterface::class);
         $connection->method('pdo')->willReturn($db);
         $controller = $this->makeController(provider: new DatabaseUserProvider($connection, passwordColumn: 'password_hash'));
-        $response = $controller->login(new LoginRequest('test@test.com', 'correct1'));
+        $response = $controller->login(new ServerRequest()->withParsedBody(['email' => 'test@test.com', 'password' => 'correct1']));
 
         $this->assertSame(200, $response->getStatusCode());
         $body = json_decode((string) $response->getBody(), true);

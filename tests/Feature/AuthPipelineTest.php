@@ -1,0 +1,120 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Controller\Api\AuthController;
+use App\Repository\UserRepository;
+use App\Service\UserService;
+use Laminas\Diactoros\ServerRequest;
+use Laminas\Diactoros\Uri;
+use MonkeysLegion\Auth\Service\AuthService;
+use MonkeysLegion\Auth\Service\JwtService;
+use MonkeysLegion\Auth\Service\PasswordHasher;
+use MonkeysLegion\Auth\Storage\InMemoryTokenStorage;
+use MonkeysLegion\Database\Contracts\ConnectionInterface;
+use MonkeysLegion\DI\Container;
+use MonkeysLegion\Framework\Auth\DatabaseUserProvider;
+use MonkeysLegion\Http\Message\Response;
+use MonkeysLegion\Http\Middleware\CorsMiddleware;
+use MonkeysLegion\Http\Middleware\SessionCsrfMiddleware;
+use MonkeysLegion\Http\MiddlewareDispatcher;
+use MonkeysLegion\Router\ControllerScanner;
+use MonkeysLegion\Router\RouteCollection;
+use MonkeysLegion\Router\Router;
+use MonkeysLegion\Session\Drivers\FileDriver;
+use MonkeysLegion\Session\Middleware\SessionMiddleware;
+use MonkeysLegion\Session\SessionManager;
+use PDO;
+use PHPUnit\Framework\TestCase;
+use Psr\EventDispatcher\EventDispatcherInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+use Psr\Log\NullLogger;
+
+final class AuthPipelineTest extends TestCase
+{
+    public function testRouterAndSessionCsrfWrapTheTokenLifecycle(): void
+    {
+        if (!defined(JwtService::class . '::TYPE_ACCESS') || !class_exists(SessionCsrfMiddleware::class)
+            || !in_array('sqlite', PDO::getAvailableDrivers(), true)) {
+            self::markTestSkipped('Requires the local Phase 3 candidate packages and PDO SQLite.');
+        }
+        $dir = sys_get_temp_dir() . '/ml-api-session-' . bin2hex(random_bytes(8));
+        self::assertTrue(mkdir($dir, 0700));
+        try {
+            $db = new PDO('sqlite::memory:');
+            $db->exec('CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, name TEXT, password_hash TEXT, token_version INTEGER)');
+            $password = 'Fixture-' . bin2hex(random_bytes(10));
+            $db->prepare('INSERT INTO users VALUES (1, ?, ?, ?, 1)')->execute([
+                'member@example.test', 'Member', password_hash($password, PASSWORD_BCRYPT, ['cost' => 4]),
+            ]);
+            $connection = $this->createStub(ConnectionInterface::class);
+            $connection->method('pdo')->willReturn($db);
+            $users = $this->createStub(UserRepository::class);
+            $auth = new AuthService(
+                users: new DatabaseUserProvider($connection, passwordColumn: 'password_hash'),
+                hasher: new PasswordHasher(algorithm: PASSWORD_BCRYPT, bcryptCost: 4),
+                jwt: new JwtService(bin2hex(random_bytes(32))),
+                tokenStorage: new InMemoryTokenStorage(),
+            );
+            $router = new Router(new RouteCollection());
+            $router->setContainer(new Container([
+                AuthController::class => new AuthController($users, new UserService(
+                    $users, $this->createStub(EventDispatcherInterface::class), new NullLogger(),
+                ), $auth),
+            ]));
+            $router->registerMiddleware('cors', new CorsMiddleware());
+            (new ControllerScanner($router))->scan(dirname(__DIR__, 2) . '/app/Controller');
+            // Test-only endpoint: expose the session synchronizer token to the fixture client.
+            $router->get('/fixture-csrf', static function (ServerRequestInterface $request): Response {
+                return Response::json(['token' => $request->getAttribute('session')->token()]);
+            });
+            $endpoint = new readonly class ($router) implements RequestHandlerInterface {
+                public function __construct(private Router $router) {}
+                public function handle(ServerRequestInterface $request): ResponseInterface
+                {
+                    return $this->router->dispatch($request);
+                }
+            };
+            $send = static function (ServerRequestInterface $request) use ($dir, $endpoint): ResponseInterface {
+                $session = new SessionManager(new FileDriver($dir));
+                return new MiddlewareDispatcher([
+                    new SessionMiddleware($session),
+                    new SessionCsrfMiddleware(
+                        sessionToken: static fn (): ?string => $session->isStarted() ? $session->token() : null,
+                        origin: 'https://app.example.test',
+                    ),
+                ], $endpoint)->handle($request);
+            };
+            $request = static fn (string $path, string $method = 'POST'): ServerRequest => new ServerRequest(
+                uri: new Uri('https://app.example.test' . $path), method: $method,
+            );
+            $initial = $send($request('/fixture-csrf', 'GET'));
+            self::assertSame(200, $initial->getStatusCode());
+            self::assertSame(1, preg_match('/^ml_session=([a-f0-9]{40});/', $initial->getHeaderLine('Set-Cookie'), $cookie));
+            $csrf = json_decode((string) $initial->getBody(), true, flags: JSON_THROW_ON_ERROR)['token'];
+            $post = static fn (string $action, array $body): ServerRequest => $request('/api/v2/auth/' . $action)
+                ->withParsedBody($body)->withCookieParams(['ml_session' => $cookie[1]])
+                ->withHeader('Origin', 'https://app.example.test')->withHeader('X-CSRF-Token', $csrf);
+            $login = $post('login', ['email' => 'member@example.test', 'password' => $password]);
+            self::assertSame(419, $send($login->withoutHeader('X-CSRF-Token'))->getStatusCode());
+            self::assertSame(419, $send($login->withHeader('Origin', 'https://other.example.test'))->getStatusCode());
+            $success = $send($login);
+            self::assertSame(200, $success->getStatusCode());
+            $pair = json_decode((string) $success->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
+            $refresh = $send($post('refresh', ['refresh_token' => $pair['refresh_token']]));
+            self::assertSame(200, $refresh->getStatusCode());
+            $rotated = json_decode((string) $refresh->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
+            self::assertSame(204, $send($post('logout', [])->withHeader('Authorization', 'Bearer ' . $rotated['access_token']))->getStatusCode());
+            self::assertSame(401, $send($post('refresh', ['refresh_token' => $rotated['refresh_token']]))->getStatusCode());
+        } finally {
+            foreach (new \FilesystemIterator($dir) as $file) {
+                unlink($file->getPathname());
+            }
+            rmdir($dir);
+        }
+    }
+}
