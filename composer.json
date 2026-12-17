@@ -1,6 +1,6 @@
 {
     "name": "monkeyscloud/monkeyslegion-starter-api",
-    "description": "MonkeysLegion Api starter (private candidate)",
+    "description": "MonkeysLegion API application starter",
     "type": "project",
     "license": "MIT",
     "keywords": [

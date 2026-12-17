@@ -1,15 +1,28 @@
-# MonkeysLegion Api starter (private candidate)
+# MonkeysLegion API Starter
 
-This project is a private review baseline, not a released starter. It carries the skeleton examples and the Phase 3 account-action integration. The latter requires the unpublished Auth candidate and its migration. Do not use this candidate with production data. The API auth routes require the matching Auth and framework candidates; published dependencies alone do not enable the preview.
+A PHP starter for JSON APIs with attribute-based routes, example users and posts resources, and an access/refresh token flow. Built on [MonkeysLegion](https://github.com/MonkeysCloud/MonkeysLegion).
+
+## Quick start
+
+Requires PHP 8.4+, Composer 2, and a supported database for persistence. The project requires MonkeysLegion `^2.2` and installs dependencies from Packagist.
 
 ```sh
+git clone https://github.com/MonkeysCloud/MonkeysLegion-Starter-Api.git
+cd MonkeysLegion-Starter-Api
 cp .env.example .env
-composer install --no-scripts
-composer test
+composer install
 ```
 
-The `/api/v2/auth` endpoints include `POST /login`, `/refresh`, `/two-factor`, and `/logout`. Login returns an access/refresh pair or a 202 challenge response. Submit the challenge token with the code, and keep token responses out of logs. Logout requires a bearer access token and invalidates tokens across devices. It does not separately clear browser remember-me credentials. Keep CSRF protection enabled for cookie-based clients. The integration test exercises route discovery, session cookies, CSRF, and the login/refresh/logout flow with PDO SQLite and local framework/Auth candidates. It assembles the middleware stack in-process; it also covers TOTP sign-in for a pre-enrolled account. Enrollment and one-time recovery codes are enabled in the private candidate only. Full deployment, browser, and real transport verification are still required.
+Set your database credentials in `.env` and prepare your application's schema using the [database guide](docs/guides/database.md). Run `composer serve` to start the local server on port 8000. Never commit `.env`.
 
-For disposable staging, apply `database/migrations/totp-enrollment.sql` and make `users.two_factor_secret` a nullable text column. Install the candidate KeyRing/Encrypter binding. Send a valid bearer token and session CSRF token to `POST /api/v2/auth/two-factor/enrollment/begin` with the current password, then submit `setup_token` and the first authenticator `code` to `/api/v2/auth/two-factor/enrollment/confirm`. The provisioning URI expires after ten minutes. Activation revokes the old credential version and returns eight recovery codes once; store them privately. A recovery code can be used in place of an authenticator code at `/api/v2/auth/two-factor`. Schedule deletion of expired setup rows. To replace the set, POST to `/api/v2/auth/two-factor/enrollment/recovery-codes`; to disable TOTP, POST to `/api/v2/auth/two-factor/enrollment/disable`. Both require a bearer token, session CSRF, current `password`, and a fresh authenticator `code` (not a recovery code or a code already used to sign in). Both clear remember-me state and invalidate existing credential versions; sign in again afterward. Disabling deletes all recovery codes.
+## What’s included
 
-Use [the account-action setup guide](docs/guides/starter-account-actions.md) for database and delivery prerequisites. For release, verify the final package constraints in a clean Composer install and run protected staging security, browser, mail, and queue checks. Never commit local environment or Composer overrides.
+- `/api/v2/auth/login`, `/api/v2/auth/refresh`, `/api/v2/auth/two-factor`, and `/api/v2/auth/logout` are POST endpoints. Login returns tokens or a `202` response with a two-factor challenge. Logout requires a bearer access token. Keep credentials and token responses out of logs.
+- TOTP enrollment requires the [enrollment migration](database/migrations/totp-enrollment.sql), a nullable text column for `users.two_factor_secret`, and configured application encryption. Keep recovery codes private and leave CSRF protection enabled for cookie-based clients.
+- Set a unique `JWT_SECRET` in `.env` before using JWT authentication. Generate one with `php -r 'echo bin2hex(random_bytes(32)), PHP_EOL;'`.
+
+For email verification or password reset, see the [account-action setup guide](docs/guides/starter-account-actions.md). Test signed-out access, code delivery, and the deployment's security settings before enabling recovery in production.
+
+## Tests and documentation
+
+Run `composer test` with PDO SQLite enabled for SQLite tests. See the [framework guides](docs/index.md) and [security reporting policy](SECURITY.md). This project is [MIT licensed](LICENSE).
