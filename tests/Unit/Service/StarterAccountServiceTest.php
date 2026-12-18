@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Service;
 
+use App\Service\SignedPasswordReset;
 use App\Service\StarterAccountService;
 use Laminas\Diactoros\ServerRequest;
 use MonkeysLegion\Auth\Guard\SessionGuard;
@@ -12,6 +13,7 @@ use MonkeysLegion\Framework\Auth\DatabaseUserProvider;
 use MonkeysLegion\Auth\Service\AccountAction;
 use MonkeysLegion\Auth\Service\PasswordHasher;
 use MonkeysLegion\Database\Contracts\ConnectionInterface;
+use MonkeysLegion\Mlc\Config;
 use PDO;
 use PHPUnit\Framework\TestCase;
 
@@ -46,6 +48,46 @@ final class StarterAccountServiceTest extends TestCase
         self::assertNull($db->query('SELECT remember_token FROM users')->fetchColumn());
     }
 
+    public function testSignedResetDoesNotDowngradeAndConsumesOnlyOnce(): void
+    {
+        $config = new Config(['app' => ['key' => 'base64:' . base64_encode(str_repeat('k', 32))]]);
+        [$db, $service] = $this->fixture($config);
+        $action = AccountAction::ResetPassword;
+        $email = 'original@example.test';
+        $signed = $service->issueForEmail($action, $email);
+        $sibling = $service->issueForEmail($action, $email);
+        self::assertIsString($signed);
+        self::assertIsString($sibling);
+        [, , $raw] = explode('.', $signed);
+        $password = 'Test-only-password!';
+
+        self::assertFalse($service->resetPassword($raw, $password));
+        $tampered = substr($signed, 0, -1) . ($signed[-1] === '0' ? '1' : '0');
+        self::assertFalse($service->resetPassword($tampered, $password));
+        $signer = SignedPasswordReset::fromConfig($config);
+        self::assertNotNull($signer);
+        self::assertFalse($service->resetPassword($signer->sign($raw, time() - 1), $password));
+        self::assertFalse($service->verifyEmail($signed));
+        self::assertSame(2, (int) $db->query('SELECT COUNT(*) FROM auth_account_actions')->fetchColumn());
+
+        self::assertTrue($service->resetPassword($signed, $password));
+        self::assertFalse($service->resetPassword($signed, 'Other-test-password!'));
+        self::assertFalse($service->resetPassword($sibling, 'Other-test-password!'));
+        self::assertTrue(password_verify($password, (string) $db->query('SELECT password_hash FROM users')->fetchColumn()));
+        self::assertSame(2, (int) $db->query('SELECT token_version FROM users')->fetchColumn());
+        self::assertNull($db->query('SELECT remember_token FROM users')->fetchColumn());
+    }
+
+    public function testDatabaseExpiryStillAppliesToSignedCredential(): void
+    {
+        [$db, $service] = $this->fixture(new Config(['app' => ['key' => base64_encode(str_repeat('k', 32))]]));
+        $signed = $service->issueForEmail(AccountAction::ResetPassword, 'original@example.test');
+        self::assertIsString($signed);
+        $db->exec('UPDATE auth_account_actions SET expires_at = 1');
+        self::assertFalse($service->resetPassword($signed, 'Test-only-password!'));
+        self::assertSame(1, (int) $db->query('SELECT token_version FROM users')->fetchColumn());
+    }
+
     public function testResetInvalidatesExistingSessionAndRememberCookieAtTheGuard(): void
     {
         [$db, $service] = $this->fixture();
@@ -75,7 +117,7 @@ final class StarterAccountServiceTest extends TestCase
     }
 
     /** @return array{PDO, StarterAccountService} */
-    private function fixture(): array
+    private function fixture(?Config $config = null): array
     {
         if (!class_exists(AccountAction::class) || !in_array('sqlite', PDO::getAvailableDrivers(), true)) {
             self::markTestSkipped('The Phase 3 Auth candidate and PDO SQLite are required.');
@@ -86,6 +128,10 @@ final class StarterAccountServiceTest extends TestCase
         $db->exec("INSERT INTO users (id, email, token_version, remember_token, password_hash, updated_at) VALUES (1, 'original@example.test', 1, 'stored-fixture-digest', 'initial-hash', '2026-12-16 00:00:00')");
         $connection = $this->createStub(ConnectionInterface::class);
         $connection->method('pdo')->willReturn($db);
-        return [$db, new StarterAccountService($connection, new PasswordHasher(algorithm: PASSWORD_BCRYPT, bcryptCost: 4))];
+        return [$db, new StarterAccountService(
+            $connection,
+            new PasswordHasher(algorithm: PASSWORD_BCRYPT, bcryptCost: 4),
+            $config ?? new Config([]),
+        )];
     }
 }
