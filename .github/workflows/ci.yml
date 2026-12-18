@@ -16,5 +16,7 @@ jobs:
           extensions: pdo_sqlite
           coverage: none
       - run: composer validate --strict --no-check-lock
-      - run: composer install --no-interaction --prefer-dist --no-scripts
+      - run: composer install --no-interaction --prefer-dist
+      - name: Smoke test the first HTTP request
+        run: bash tests/smoke-runtime.sh
       - run: composer test
