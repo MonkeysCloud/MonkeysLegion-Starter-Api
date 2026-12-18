@@ -3,20 +3,16 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use Laminas\Diactoros\ServerRequestFactory;
+use Laminas\Diactoros\UriFactory;
 use MonkeysLegion\DI\Container;
 use MonkeysLegion\Framework\Application;
-use MonkeysLegion\Config\Providers\MiddlewareProvider;
-use MonkeysLegion\Config\Providers\RoutingProvider;
-use MonkeysLegion\Config\Providers\SessionProvider;
-use MonkeysLegion\Config\Providers\TemplateProvider;
-use MonkeysLegion\Http\Message\Response;
 use MonkeysLegion\Http\Message\Stream;
-use MonkeysLegion\Http\MiddlewareDispatcher;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Laminas\Diactoros\ServerRequestFactory;
-use Laminas\Diactoros\UriFactory;
+use Psr\Http\Server\RequestHandlerInterface;
+use Tests\Support\HttpTestApplication;
 
 /**
  * Base class for integration tests.
@@ -25,31 +21,16 @@ use Laminas\Diactoros\UriFactory;
  */
 abstract class IntegrationTestCase extends TestCase
 {
-    protected Container $container;
-    protected ?MiddlewareDispatcher $dispatcher = null;
+    private ?Container $container = null;
+    private ?RequestHandlerInterface $http = null;
 
-    protected function setUp(): void
+    protected function container(): Container
     {
         if (!defined('ML_BASE_PATH')) {
-            define('ML_BASE_PATH', realpath(__DIR__ . '/../../'));
+            define('ML_BASE_PATH', dirname(__DIR__, 2));
         }
 
-        $this->container = Application::create(basePath: ML_BASE_PATH)
-            ->withProviders([
-                RoutingProvider::class,
-                SessionProvider::class,
-                TemplateProvider::class,
-                MiddlewareProvider::class,
-            ])
-            ->boot();
-
-        try {
-            if ($this->container->has(MiddlewareDispatcher::class)) {
-                $this->dispatcher = $this->container->get(MiddlewareDispatcher::class);
-            }
-        } catch (\Throwable) {
-            // MiddlewareDispatcher not resolvable — dispatch() will skip tests
-        }
+        return $this->container ??= Application::create(basePath: ML_BASE_PATH)->boot();
     }
 
     // ── Dispatch ───────────────────────────────────────────────
@@ -59,11 +40,9 @@ abstract class IntegrationTestCase extends TestCase
      */
     protected function dispatch(ServerRequestInterface $request): ResponseInterface
     {
-        if ($this->dispatcher === null) {
-            $this->markTestSkipped('MiddlewareDispatcher not available in the container.');
-        }
+        $this->http ??= HttpTestApplication::create()->workerHandler();
 
-        return $this->dispatcher->handle($request);
+        return $this->http->handle($request);
     }
 
     // ── Request Factories ──────────────────────────────────────

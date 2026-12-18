@@ -3,20 +3,22 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
-use Tests\Integration\IntegrationTestCase;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
-class ExampleIntegrationTest extends IntegrationTestCase
+#[RunTestsInSeparateProcesses]
+#[PreserveGlobalState(false)]
+final class ExampleIntegrationTest extends IntegrationTestCase
 {
-    public function testHomeRouteReturns200(): void
+    public function testHomeRouteReturns200ThroughSequentialPipeline(): void
     {
-        // Assuming there is a home route '/'
-        $request = $this->createRequest('GET', '/');
-        $response = $this->dispatch($request);
+        $home = $this->dispatch($this->get('/'));
+        $this->assertStatus($home, 200);
+        self::assertNotSame('', $home->getHeaderLine('X-Request-Id'));
 
-        // Adjust expectation based on actual routes.
-        // If / returns 200, pass. If 404, we accept it for now as "test runs and assertions work"
-        // But better to check actual behavior.
-        // For now, checks that it returns a valid HTTP status code within expected range
-        $this->assertContains($response->getStatusCode(), [200, 404]);
+        $missing = $this->dispatch($this->get('/__starter_test_missing_route__'));
+        $this->assertStatus($missing, 404);
+        self::assertNotSame('', $missing->getHeaderLine('X-Request-Id'));
+        self::assertNotSame($home->getHeaderLine('X-Request-Id'), $missing->getHeaderLine('X-Request-Id'));
     }
 }
