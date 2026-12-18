@@ -1,6 +1,8 @@
 # Composer dependencies
 /vendor/
 /composer.lock
+/composer.local.json
+/composer.local.lock
 
 # Node / frontend dependencies
 /node_modules/
@@ -59,6 +61,7 @@
 
 # Local package development repos (published on Packagist)
 /packages/
+/local-packages/
 
 # AI assistant workspace
 /.monkeyscode/

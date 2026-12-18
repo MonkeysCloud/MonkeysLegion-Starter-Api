@@ -21,6 +21,7 @@ Set your database credentials in `.env` and prepare your application's schema us
 ## What’s included
 
 - `/api/v2/auth/login`, `/api/v2/auth/refresh`, `/api/v2/auth/two-factor`, and `/api/v2/auth/logout` are POST endpoints. Login returns tokens or a `202` response with a two-factor challenge. Logout requires a bearer access token. Keep credentials and token responses out of logs.
+- [JWT device sessions](docs/guides/jwt-device-sessions.md) add per-device listing and revocation as an opt-in. Leave the flag off on the current stable Auth install.
 - TOTP enrollment requires the [enrollment migration](database/migrations/totp-enrollment.sql), a nullable text column for `users.two_factor_secret`, and configured application encryption. Keep recovery codes private and leave CSRF protection enabled for cookie-based clients.
 
 For email verification or password reset, see the [account-action setup guide](docs/guides/starter-account-actions.md). Test signed-out access, code delivery, and the deployment's security settings before enabling recovery in production.

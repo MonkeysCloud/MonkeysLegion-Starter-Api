@@ -48,6 +48,7 @@ final readonly class AuthController
                 strtolower(trim($email)),
                 $password,
                 is_string($ip) && filter_var($ip, FILTER_VALIDATE_IP) ? $ip : null,
+                userAgent: self::userAgent($request),
             ));
         } catch (AuthException $error) {
             return self::rejected($error);
@@ -67,7 +68,7 @@ final readonly class AuthController
             return self::reply(['error' => 'Invalid challenge submission.'], 422);
         }
         try {
-            return self::loginResult($this->auth->verify2FA($token, $code));
+            return self::loginResult($this->auth->verify2FA($token, $code, userAgent: self::userAgent($request)));
         } catch (AuthException $error) {
             return self::rejected($error);
         }
@@ -127,6 +128,13 @@ final readonly class AuthController
     private static function unavailable(): Response
     {
         return self::reply(['error' => 'The compatible Auth candidate is not installed.'], 503);
+    }
+
+    private static function userAgent(ServerRequestInterface $request): ?string
+    {
+        $value = $request->getHeaderLine('User-Agent');
+        return $value !== '' && strlen($value) <= 512 && preg_match('/\A[^\p{C}]+\z/u', $value) === 1
+            ? $value : null;
     }
 
     private static function bodyString(ServerRequestInterface $request, string $key, int $max): ?string
