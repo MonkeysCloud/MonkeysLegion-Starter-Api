@@ -25,13 +25,14 @@ final readonly class StarterAccountService
     /** Returns a credential for private delivery, or null if the account no longer exists. */
     public function issue(AccountAction $action, int $userId): ?string
     {
-        $db = $this->connection->pdo();
-        $account = self::account($db, $userId);
-        if ($account === null || ($action === AccountAction::VerifyEmail && $account['email_verified_at'] !== null)) {
-            return null;
-        }
-        $subject = self::binding($userId, $account['email'], $account['token_version']);
-        return (new AccountActions($db))->issue($action, $subject);
+        return AccountTransaction::run($this->connection->pdo(), static function (PDO $db) use ($action, $userId): ?string {
+            $account = self::account($db, $userId, true);
+            if ($account === null || ($action === AccountAction::VerifyEmail && $account['email_verified_at'] !== null)) {
+                return null;
+            }
+            $subject = self::binding($userId, (string) $account['email'], (int) $account['token_version']);
+            return (new AccountActions($db))->issue($action, $subject);
+        });
     }
 
     public function canIssueSignedPasswordReset(): bool
@@ -49,24 +50,35 @@ final readonly class StarterAccountService
         }
 
         $db = $this->connection->pdo();
-        $stmt = $db->prepare('SELECT id, email, token_version, email_verified_at FROM users WHERE email = ?');
+        $stmt = $db->prepare('SELECT id FROM users WHERE email = ?');
         $stmt->execute([$email]);
-        $account = $stmt->fetch(PDO::FETCH_ASSOC);
+        $id = $stmt->fetchColumn();
         $stmt->closeCursor();
-        if ($account === false || $account['email'] !== $email
-            || ($action === AccountAction::VerifyEmail && $account['email_verified_at'] !== null)) {
+        if ($id === false) {
             return null;
         }
+        return AccountTransaction::run($db, static function (PDO $db) use ($id, $email, $action, $signer): ?string {
+            $account = self::account($db, (int) $id, true);
+            if ($account === null || $account['email'] !== $email
+                || ($action === AccountAction::VerifyEmail && $account['email_verified_at'] !== null)) {
+                return null;
+            }
+            $subject = self::binding((int) $id, $email, (int) $account['token_version']);
+            $actions = new AccountActions($db);
+            if ($signer === null) {
+                return $actions->issue($action, $subject);
+            }
+            $expiry = time() + SignedPasswordReset::TTL;
+            $token = $actions->issue($action, self::SIGNED_BINDING . $subject, SignedPasswordReset::TTL);
+            return $signer->sign($token, $expiry);
+        });
+    }
 
-        $subject = self::binding((int) $account['id'], $email, (int) $account['token_version']);
-        $actions = new AccountActions($db);
-        if ($signer === null) {
-            return $actions->issue($action, $subject);
-        }
-
-        $expiry = time() + SignedPasswordReset::TTL;
-        $token = $actions->issue($action, self::SIGNED_BINDING . $subject, SignedPasswordReset::TTL);
-        return $signer->sign($token, $expiry);
+    /** Remove raw and signed actions for every credential version and former email. */
+    public static function deleteActionsFor(PDO $db, int $id): void
+    {
+        $db->prepare('DELETE FROM auth_account_actions WHERE subject LIKE ? OR subject LIKE ?')
+            ->execute([$id . ':%', self::SIGNED_BINDING . $id . ':%']);
     }
 
     public function verifyEmail(#[\SensitiveParameter] string $token): bool
@@ -142,11 +154,13 @@ final readonly class StarterAccountService
     }
 
     /** @return array{email: string, token_version: int, email_verified_at: ?string}|null */
-    private static function account(PDO $db, int $id): ?array
+    private static function account(PDO $db, int $id, bool $lock = false): ?array
     {
-        $stmt = $db->prepare('SELECT email, token_version, email_verified_at FROM users WHERE id = ?');
+        $stmt = $db->prepare('SELECT email, token_version, email_verified_at FROM users WHERE id = ?'
+            . ($lock && $db->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : ''));
         $stmt->execute([$id]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        $stmt->closeCursor();
         if ($row === false) {
             return null;
         }

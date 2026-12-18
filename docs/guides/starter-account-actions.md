@@ -27,3 +27,9 @@ Rate limits apply to requests and confirmations. The queue carries the address a
 The API tags signed password-reset records with `signed-reset:` before the existing subject binding, so raw-code compatibility cannot bypass signature verification. Matching the wire format does not make credentials portable between deployments: redemption still needs the issuing deployment's key, state, and account binding.
 
 Password reset increments the credential version and clears the stored `remember_token` digest in the same transaction. Ensure existing databases add the nullable `remember_token` column (64 characters) before enabling reset; the starter's entity mapping declares it for new schemas. A local SQLite guard test covers existing session and remember-me revocation. Other authentication guards and deployed starter kits still need verification. Check HTTP routing and CSRF with the real deployment configuration.
+
+## Self-service account deletion
+
+Apply the account-actions and `database/migrations/totp-enrollment.sql` migrations first. Send `POST /api/v2/auth/account/delete` with the current access token and JSON `{"confirm":"delete","password":"<current password>","code":"<current authenticator code>"}`. Omit `code` only for accounts without TOTP. Recovery codes cannot authorize deletion. The account is selected from the token, never the body. Use the normal CSRF flow where the deployment requires it.
+
+Success returns `204` and permanently removes the identity, its starter account actions and TOTP enrollment and recovery records. The bundled MySQL schema cascades user roles, API keys, OAuth accounts and legacy reset rows. Add an explicit retention or deletion policy for custom business records before deploying. Do not log credentials or deletion request bodies. Deletion is not an export or a guarantee about retained backups, logs or external mail.
