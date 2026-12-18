@@ -1,0 +1,4 @@
+# Starter opt-in; requires Auth token family support and the core auth state store.
+device_sessions {
+    enabled = ${AUTH_DEVICE_SESSIONS_ENABLED:false}
+}

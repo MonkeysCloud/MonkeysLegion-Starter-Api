@@ -26,9 +26,15 @@ abstract class FeatureTestCase extends TestCase
 
     protected function setUp(): void
     {
-        $app = HttpTestApplication::create();
+        $app = HttpTestApplication::create()->withBindings($this->httpBindings());
         $this->container = $app->boot();
         $this->http = $app->workerHandler();
+    }
+
+    /** @return array<string, callable|object> */
+    protected function httpBindings(): array
+    {
+        return [];
     }
 
     // ── Dispatch Through Pipeline ──────────────────────────────
