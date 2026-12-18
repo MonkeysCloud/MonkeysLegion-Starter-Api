@@ -23,24 +23,30 @@ final readonly class TotpEnrollment
     /** @return array{setup_token: string, provisioning_uri: string}|null */
     public function begin(int $id, int $version, #[\SensitiveParameter] string $password): ?array
     {
-        $db = $this->connection->pdo();
-        $stmt = $db->prepare('SELECT email, password_hash FROM users WHERE id = ? AND token_version = ? AND two_factor_secret IS NULL');
-        $stmt->execute([$id, $version]);
-        $account = $stmt->fetch(PDO::FETCH_ASSOC);
-        $stmt->closeCursor();
-        if ($account === false || !$this->passwords->verify($password, (string) $account['password_hash'])) {
+        if ($password === '' || strlen($password) > 72 || str_contains($password, "\0")) {
             return null;
         }
-
-        $secret = $this->totp->generateSecret();
-        $token = bin2hex(random_bytes(32));
-        $db->prepare('INSERT INTO auth_totp_enrollments VALUES (?, ?, ?, ?, ?)')->execute([
-            hash('sha256', $token), $id, $version, $this->encrypter->encryptString($secret), time() + 600,
-        ]);
-        return [
-            'setup_token' => $token,
-            'provisioning_uri' => $this->totp->getProvisioningUri($secret, (string) $account['email'], 'MonkeysLegion'),
-        ];
+        return AccountTransaction::run($this->connection->pdo(), function (PDO $db) use ($id, $version, $password): ?array {
+            $lock = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+            $query = $db->prepare('SELECT token_version, email, password_hash, two_factor_secret FROM users WHERE id = ?' . $lock);
+            $query->execute([$id]);
+            $account = $query->fetch(PDO::FETCH_ASSOC) ?: null;
+            $query->closeCursor();
+            if ($account === null || (int) $account['token_version'] !== $version || $account['two_factor_secret'] !== null
+                || !$this->passwords->verify($password, (string) $account['password_hash'])) {
+                return null;
+            }
+            $secret = $this->totp->generateSecret();
+            $token = bin2hex(random_bytes(32));
+            $db->prepare('INSERT INTO auth_totp_enrollments (digest, user_id, token_version, secret_ciphertext, expires_at)'
+                . ' VALUES (?, ?, ?, ?, ?)')->execute([
+                hash('sha256', $token), $id, $version, $this->encrypter->encryptString($secret), time() + 600,
+            ]);
+            return [
+                'setup_token' => $token,
+                'provisioning_uri' => $this->totp->getProvisioningUri($secret, (string) $account['email'], 'MonkeysLegion'),
+            ];
+        });
     }
 
     /** @return list<string>|null Recovery codes, shown only after successful confirmation. */

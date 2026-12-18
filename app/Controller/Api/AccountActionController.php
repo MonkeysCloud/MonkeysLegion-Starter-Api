@@ -28,7 +28,8 @@ final readonly class AccountActionController
     #[Route('POST', '/password/request', name: 'account.password.request')]
     public function requestPassword(ServerRequestInterface $request): Response
     {
-        return $this->canDeliver() ? $this->requestAction($request, AccountAction::ResetPassword)
+        return $this->canDeliver() && $this->accounts->canIssueSignedPasswordReset()
+            ? $this->requestAction($request, AccountAction::ResetPassword)
             : self::reply('Account actions are not available.', 503);
     }
 

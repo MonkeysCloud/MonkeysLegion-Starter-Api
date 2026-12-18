@@ -1,0 +1,4 @@
+account_actions {
+    # Optional trusted frontend page; the worker adds #token=<signed credential>.
+    password_reset_url = ${PASSWORD_RESET_URL:""}
+}
