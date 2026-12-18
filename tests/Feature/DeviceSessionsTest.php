@@ -6,6 +6,9 @@ namespace Tests\Feature;
 
 use LogicException;
 use MonkeysLegion\Auth\Contract\TokenFamilyStorageInterface;
+use MonkeysLegion\Auth\Contract\TokenStorageInterface;
+use MonkeysLegion\Auth\Storage\RedisAuthState;
+use MonkeysLegion\Auth\Storage\RedisTokenStorage;
 use MonkeysLegion\Auth\Guard\AuthManager;
 use MonkeysLegion\Auth\Service\JwtService;
 use MonkeysLegion\Database\Contracts\ConnectionInterface;
@@ -16,6 +19,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Redis;
 
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState(false)]
@@ -30,6 +34,7 @@ final class DeviceSessionsTest extends FeatureTestCase
     /** @var array<string, string> */
     private array $csrfHeaders;
     private ?PDO $database = null;
+    private ?RedisTokenStorage $deviceStore = null;
 
     protected function httpBindings(): array
     {
@@ -38,7 +43,12 @@ final class DeviceSessionsTest extends FeatureTestCase
         }
         $connection = $this->createStub(ConnectionInterface::class);
         $connection->method('pdo')->willReturn($this->database);
-        return [ConnectionInterface::class => static fn () => $connection];
+        $bindings = [ConnectionInterface::class => static fn () => $connection];
+        if ($this->deviceStore !== null) {
+            $store = $this->deviceStore;
+            $bindings[TokenStorageInterface::class] = static fn () => $store;
+        }
+        return $bindings;
     }
 
     protected function setUp(): void
@@ -75,6 +85,15 @@ final class DeviceSessionsTest extends FeatureTestCase
                 self::fail($message);
             }
             self::markTestSkipped($message);
+        }
+
+        $redisPort = getenv('ML_DEVICE_TEST_REDIS_PORT');
+        if ($redisPort !== false) {
+            self::assertTrue(extension_loaded('redis'), 'The requested Redis fixture requires ext-redis.');
+            self::assertMatchesRegularExpression('/\A[1-9][0-9]{0,4}\z/', $redisPort);
+            $redis = new Redis();
+            self::assertTrue($redis->connect('127.0.0.1', (int) $redisPort, 2.0));
+            $this->deviceStore = new RedisTokenStorage(new RedisAuthState($redis, 'device-test:' . bin2hex(random_bytes(12)) . ':'));
         }
 
         $db = $this->database = new PDO('sqlite::memory:');

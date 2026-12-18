@@ -41,3 +41,12 @@ composer reinstall monkeyscloud/monkeyslegion-auth --no-interaction
 ```
 
 `ML_REQUIRE_AUTH_DEVICE_SESSIONS=1` makes a missing candidate or SQLite fail the managed integration test rather than skip it. The stable install can still exercise the default-off and incompatible-opt-in paths with `composer test`.
+
+To run the same HTTP lifecycle against real Redis, start a disposable Redis on loopback and run:
+
+```sh
+ML_DEVICE_TEST_REDIS_PORT=16379 ML_REQUIRE_AUTH_DEVICE_SESSIONS=1 \
+  vendor/bin/phpunit --fail-on-skipped --filter testLifecycleUsesStarterDi
+```
+
+Load ext-redis in the PHP configuration so it is available in PHPUnit's isolated child process. The test injects the real Redis token store under a random prefix; use a disposable instance, not an application Redis. This checks HTTP behavior backed by Redis, not hosted configuration or transport.
