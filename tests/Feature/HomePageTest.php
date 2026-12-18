@@ -3,38 +3,29 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\Attributes\Test;
 
-/**
- * Feature test for the home page.
- *
- * Validates the full HTTP middleware pipeline dispatches correctly.
- * In a fresh skeleton without database/services configured, the home
- * route may return 404 (if the controller can't be resolved) — that's
- * acceptable; the important thing is the pipeline runs without errors.
- */
+#[RunTestsInSeparateProcesses]
+#[PreserveGlobalState(false)]
 final class HomePageTest extends FeatureTestCase
 {
     #[Test]
-    public function homePageReturnsValidResponse(): void
+    public function homePageRendersWelcome(): void
     {
         $response = $this->get('/');
 
-        // Accept any valid HTTP status — proves the pipeline is functional
-        $this->assertContains(
-            $response->getStatusCode(),
-            [200, 301, 302, 404, 500],
-            'Expected a valid HTTP status code from the middleware pipeline.',
-        );
+        $this->assertStatus($response, 200);
+        $this->assertResponseContains($response, '<title>Welcome — MonkeysLegion v2</title>');
     }
 
     #[Test]
-    public function homePageHasContentTypeHeader(): void
+    public function homePageReturnsHtml(): void
     {
         $response = $this->get('/');
 
-        // The response should always include a Content-Type header
-        $contentType = $response->getHeaderLine('Content-Type');
-        $this->assertNotEmpty($contentType, 'Response should include a Content-Type header.');
+        $this->assertStatus($response, 200);
+        self::assertStringStartsWith('text/html', $response->getHeaderLine('Content-Type'));
     }
 }

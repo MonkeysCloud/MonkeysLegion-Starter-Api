@@ -19,7 +19,7 @@ class UserRepositoryTest extends IntegrationTestCase
         // But let's try to get it. If fails, we know we need to configure it or test differently.
 
         try {
-            $repo = $this->container->get(UserRepository::class);
+            $repo = $this->container()->get(UserRepository::class);
             $this->assertInstanceOf(UserRepository::class, $repo);
         } catch (\Throwable $e) {
             // If it fails, mark skipped with reason, or fail if it SHOULD work.
