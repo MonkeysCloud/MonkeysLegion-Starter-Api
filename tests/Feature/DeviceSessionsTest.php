@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use LogicException;
-use MonkeysLegion\Auth\Contract\TokenFamilyStorageInterface;
 use MonkeysLegion\Auth\Contract\TokenStorageInterface;
 use MonkeysLegion\Auth\Storage\RedisAuthState;
 use MonkeysLegion\Auth\Storage\RedisTokenStorage;
@@ -34,16 +33,16 @@ final class DeviceSessionsTest extends FeatureTestCase
     /** @var array<string, string> */
     private array $csrfHeaders;
     private ?PDO $database = null;
-    private ?RedisTokenStorage $deviceStore = null;
+    private ?TokenStorageInterface $deviceStore = null;
 
     protected function httpBindings(): array
     {
-        if ($this->database === null) {
-            return [];
+        $bindings = [];
+        if ($this->database !== null) {
+            $connection = $this->createStub(ConnectionInterface::class);
+            $connection->method('pdo')->willReturn($this->database);
+            $bindings[ConnectionInterface::class] = static fn () => $connection;
         }
-        $connection = $this->createStub(ConnectionInterface::class);
-        $connection->method('pdo')->willReturn($this->database);
-        $bindings = [ConnectionInterface::class => static fn () => $connection];
         if ($this->deviceStore !== null) {
             $store = $this->deviceStore;
             $bindings[TokenStorageInterface::class] = static fn () => $store;
@@ -63,29 +62,18 @@ final class DeviceSessionsTest extends FeatureTestCase
         $this->assertStatus($this->deleteRequest(self::DEVICES . '/' . str_repeat('a', 32), $this->csrfHeaders), 404);
     }
 
-    public function testOptInWithoutCompatibleAuthFailsHttpBoot(): void
+    public function testOptInWithoutTokenFamilyStoreFailsHttpBoot(): void
     {
-        if (interface_exists(TokenFamilyStorageInterface::class)) {
-            self::markTestSkipped('Checks the current stable Auth package without device sessions.');
-        }
+        $this->deviceStore = $this->createStub(TokenStorageInterface::class);
 
         $this->expectException(LogicException::class);
-        $this->expectExceptionMessage('Managed JWT device sessions require an Auth version with token family support.');
+        $this->expectExceptionMessage('Managed JWT device sessions require a token family store.');
         $this->bootWithFlag(true);
     }
 
     public function testLifecycleUsesStarterDiAndRevokesOnlyTheSelectedFamily(): void
     {
-        if (
-            !interface_exists(TokenFamilyStorageInterface::class)
-            || !in_array('sqlite', PDO::getAvailableDrivers(), true)
-        ) {
-            $message = 'Requires merged Auth #9 and PDO SQLite (see the JWT device sessions guide).';
-            if (getenv('ML_REQUIRE_AUTH_DEVICE_SESSIONS') === '1') {
-                self::fail($message);
-            }
-            self::markTestSkipped($message);
-        }
+        self::assertContains('sqlite', PDO::getAvailableDrivers(), 'The device session fixture requires PDO SQLite.');
 
         $redisPort = getenv('ML_DEVICE_TEST_REDIS_PORT');
         if ($redisPort !== false) {
