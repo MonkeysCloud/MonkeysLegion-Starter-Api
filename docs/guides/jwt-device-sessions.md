@@ -4,9 +4,9 @@ This API starter can opt in to managed JWT device sessions. Each completed sign-
 
 ## Availability and setup
 
-Off by default. The current stable Auth 2.3.0 does not contain [Auth #9](https://github.com/MonkeysCloud/MonkeysLegion-Auth/pull/9), which this feature requires. A normal Composer install continues to use stable dependencies. Leave `AUTH_DEVICE_SESSIONS_ENABLED` off until a compatible stable version is available; attempting to enable it without token-family support fails HTTP boot rather than falling back to unmanaged tokens.
+Off by default. The starter explicitly requires stable MonkeysLegion Auth `^2.3.1`, which includes token-family support. A normal Composer install provides it without local overrides. Enabling device sessions with a token store that does not support token families fails HTTP boot rather than falling back to unmanaged tokens.
 
-With compatible Auth, set `AUTH_DEVICE_SESSIONS_ENABLED=true` (`device_sessions.enabled` in `config/device-sessions.mlc`), rebuild compiled configuration if you use it, and restart all instances. This uses the framework's shared auth state (`auth.state.driver = "redis"` and `config/redis.mlc`); use Redis with `ext-redis` for any deployment or PHP runtime that recreates the application between requests. In-memory state is suitable only for isolated tests or a single persistent local worker, not PHP-FPM or `php -S`. Do not split instances across different state stores, JWT secrets, Auth versions, or opt-in settings.
+After configuring shared auth state, set `AUTH_DEVICE_SESSIONS_ENABLED=true` (`device_sessions.enabled` in `config/device-sessions.mlc`), rebuild compiled configuration if you use it, and restart all instances. This uses the framework's shared auth state (`auth.state.driver = "redis"` and `config/redis.mlc`); use Redis with `ext-redis` for any deployment or PHP runtime that recreates the application between requests. In-memory state is suitable only for isolated tests or a single persistent local worker, not PHP-FPM or `php -S`. Do not split instances across different state stores, JWT secrets, Auth versions, or opt-in settings.
 
 Existing unmanaged tokens are not migrated: they retain their original behavior elsewhere, but cannot call the device endpoints. Sign in again for managed credentials. Turning the flag off hides the endpoints and stops issuing new managed sessions, but does not revoke already-issued credentials. If rolling back to Auth without family validation, invalidate all outstanding JWTs (for example, rotate the JWT signing secret) before serving traffic with that version.
 
@@ -21,32 +21,19 @@ Both require `Authorization: Bearer <managed access token>`; refresh tokens and 
 
 The existing session CSRF middleware still applies to DELETE (as it does to login, refresh and logout). Supply the application's matching session cookie and synchronizer token (`X-CSRF-Token`); when `Origin` is sent it must match the configured application origin. The cookie is not authorization for device operations. Do not disable CSRF globally to call these endpoints.
 
-## Local verification against merged Auth #9
+## Local verification with published dependencies
 
-Use a disposable API checkout and PDO SQLite. The ignored Composer manifest and checkout below are for development only (both manifests use the same `vendor/`). The local solver label is the compatible installed version, **not** a published version of the feature.
+Use PDO SQLite and a normal Composer install. The device-session tests cover the default-off routes, rejection of a store without token-family support, and the managed HTTP lifecycle (in-memory by default).
 
 ```sh
 composer install --no-interaction
-git clone https://github.com/MonkeysCloud/MonkeysLegion-Auth.git local-packages/MonkeysLegion-Auth
-git -C local-packages/MonkeysLegion-Auth switch --detach 2fcf3cbdab7958a6d60de8ab6e51a819e91f6228
-cp composer.json composer.local.json
-cp composer.lock composer.local.lock
-COMPOSER=composer.local.json composer config repositories.local-auth --json \
-  '{"type":"path","url":"local-packages/MonkeysLegion-Auth","options":{"symlink":true,"versions":{"monkeyscloud/monkeyslegion-auth":"2.3.0"}}}'
-COMPOSER=composer.local.json composer update monkeyscloud/monkeyslegion-auth --no-interaction
-test "$(cd vendor/monkeyscloud/monkeyslegion-auth && pwd -P)" = \
-     "$(cd local-packages/MonkeysLegion-Auth && pwd -P)"
-ML_REQUIRE_AUTH_DEVICE_SESSIONS=1 vendor/bin/phpunit tests/Feature/DeviceSessionsTest.php
-composer reinstall monkeyscloud/monkeyslegion-auth --no-interaction
+vendor/bin/phpunit --fail-on-skipped tests/Feature/DeviceSessionsTest.php
 ```
 
-`ML_REQUIRE_AUTH_DEVICE_SESSIONS=1` makes a missing candidate or SQLite fail the managed integration test rather than skip it. The stable install can still exercise the default-off and incompatible-opt-in paths with `composer test`.
-
-To run the same HTTP lifecycle against real Redis, start a disposable Redis on loopback and run:
+To run the full default suite with the device-session lifecycle backed by real Redis, start a disposable Redis on loopback (port `16379` in this example) and run:
 
 ```sh
-ML_DEVICE_TEST_REDIS_PORT=16379 ML_REQUIRE_AUTH_DEVICE_SESSIONS=1 \
-  vendor/bin/phpunit --fail-on-skipped --filter testLifecycleUsesStarterDi
+ML_DEVICE_TEST_REDIS_PORT=16379 vendor/bin/phpunit --fail-on-skipped
 ```
 
 Load ext-redis in the PHP configuration so it is available in PHPUnit's isolated child process. The test injects the real Redis token store under a random prefix; use a disposable instance, not an application Redis. This checks HTTP behavior backed by Redis, not hosted configuration or transport.

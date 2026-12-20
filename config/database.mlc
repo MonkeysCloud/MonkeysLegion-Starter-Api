@@ -37,7 +37,9 @@ database {
 
         sqlite {
             driver   = "sqlite"
-            database = ${DB_DATABASE::memory:}
+            dsn {
+                file = ${DB_DATABASE:"var/starter.sqlite"}
+            }
         }
     }
 }
