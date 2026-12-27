@@ -50,7 +50,14 @@ security {
         token_field = "_csrf"
         header_name = "X-CSRF-Token"
         # Only exempt specific endpoints that never rely on browser cookies.
-        except = []
+        except = [
+            "/api/v2/auth/passkeys/login/options",
+            "/api/v2/auth/passkeys/login/finish",
+            "/api/v2/auth/passkeys/enroll/options",
+            "/api/v2/auth/passkeys/enroll/finish",
+            "/api/v2/auth/passkeys/list",
+            "/api/v2/auth/passkeys/remove"
+        ]
     }
 
     # ── Password Security ─────────────────────────────────────────────────────
