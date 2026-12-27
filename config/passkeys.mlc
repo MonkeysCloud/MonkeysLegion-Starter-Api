@@ -1,0 +1,7 @@
+# Disabled by default. See docs/guides/api-passkeys.md.
+passkeys {
+    enabled   = ${PASSKEYS_ENABLED:false}
+    origin    = ${PASSKEYS_ORIGIN:""}
+    rp_name   = ${PASSKEYS_RP_NAME:""}
+    tenant_id = ${PASSKEYS_TENANT_ID:""}
+}
