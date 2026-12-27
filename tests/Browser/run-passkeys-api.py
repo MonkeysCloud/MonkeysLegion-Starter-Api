@@ -6,6 +6,7 @@ from contextlib import ExitStack
 import os
 from pathlib import Path
 import secrets
+import signal
 import shutil
 import socket
 import ssl
@@ -71,15 +72,15 @@ def run(root, proxy, engine):
 
         def start(name, *args):
             log = stack.enter_context((root / f'{name}.log').open('wb'))
-            process = subprocess.Popen(args, cwd=app, env=env, stdout=log, stderr=log)
+            process = subprocess.Popen(args, cwd=app, env=env, stdout=log, stderr=log, start_new_session=True)
 
             def stop():
                 if process.poll() is None:
-                    process.terminate()
+                    os.killpg(process.pid, signal.SIGTERM)
                     try:
                         process.wait(5)
                     except subprocess.TimeoutExpired:
-                        process.kill()
+                        os.killpg(process.pid, signal.SIGKILL)
                         process.wait()
 
             stack.callback(stop)
@@ -88,6 +89,7 @@ def run(root, proxy, engine):
         config.write_text(config.read_text().replace('allow_origin      = []', f'allow_origin      = ["{frontend_origin}"]'))
         auth_config = app / 'config/auth.mlc'
         auth_config.write_text(auth_config.read_text().replace('auth {', 'auth {\n    state {\n        driver = "redis"\n    }', 1))
+        env['PHP_CLI_SERVER_WORKERS'] = '3'
         start('php', 'php', '-d', 'variables_order=EGPCS', '-S', f'127.0.0.1:{php_port}', '-t', 'public', 'server.php')
         start('proxy', 'node', str(proxy), str(public_port), str(php_port), str(key), str(cert), str(frontend_port))
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)

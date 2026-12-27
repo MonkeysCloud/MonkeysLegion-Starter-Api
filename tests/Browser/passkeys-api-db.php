@@ -6,7 +6,7 @@ $root = getenv('ML_API_FIXTURE_DIR') ?: '';
 $engine = getenv('DB_CONNECTION');
 $action = $argv[1] ?? '';
 if (PHP_SAPI !== 'cli' || !is_dir($root) || !str_starts_with(basename($root), 'ml-api-passkeys-')
-    || !in_array($engine, ['mysql', 'sqlite'], true) || !in_array($action, ['initialize', 'enable-totp', 'tokens', 'rotate', 'rejected-refresh', 'delete'], true)) {
+    || !in_array($engine, ['mysql', 'sqlite'], true) || !in_array($action, ['initialize', 'enable-totp', 'tokens', 'rotate', 'rejected-refresh', 'delete', 'break-sql', 'restore-sql'], true)) {
     exit(2);
 }
 if ($engine === 'sqlite') {
@@ -34,6 +34,16 @@ if ($engine === 'sqlite') {
     if (!isset($db)) {
         throw new RuntimeException('Disposable MySQL fixture did not become ready.');
     }
+}
+
+if ($action === 'break-sql' || $action === 'restore-sql') {
+    if (!is_file($root . '/initialized')) {
+        exit(2);
+    }
+    $db->exec($action === 'break-sql'
+        ? 'ALTER TABLE api_passkey_ceremonies RENAME TO api_passkey_ceremonies_offline'
+        : 'ALTER TABLE api_passkey_ceremonies_offline RENAME TO api_passkey_ceremonies');
+    exit;
 }
 
 $secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';

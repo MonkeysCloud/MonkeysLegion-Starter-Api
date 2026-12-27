@@ -69,6 +69,14 @@ const { chromium } = require(process.env.ML_PLAYWRIGHT_MODULE || 'playwright');
         assert.equal((await call('login/finish', { ticket: existing.ticket, credential: framed })).status, 422);
         assert.equal((await call('login/finish', { ticket: absent.ticket, credential: assertion })).status, 401);
         const payload = { ticket: existing.ticket, credential: assertion };
+        command('break-sql');
+        try {
+            const unavailable = await call('login/finish', payload);
+            assert.equal(unavailable.status, 503);
+            assert.equal(unavailable.body.data, undefined);
+        } finally {
+            command('restore-sql');
+        }
         const results = await Promise.all([call('login/finish', payload), call('login/finish', payload)]);
         assert.deepEqual(results.map(r => r.status).sort(), [200, 401], JSON.stringify(results));
         const tokens = results.find(r => r.status === 200).body.data.tokens;
