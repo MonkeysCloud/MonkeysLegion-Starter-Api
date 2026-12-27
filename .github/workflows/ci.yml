@@ -24,10 +24,16 @@ jobs:
         if: matrix.php == '8.4'
         with:
           node-version: '22'
-      - name: Verify API passkeys in Chromium
+      - name: Install Playwright and Chromium
         if: matrix.php == '8.4'
         run: |
           npm install --prefix "$RUNNER_TEMP/ml-browser" --no-audit --no-fund playwright@1.60.0
           "$RUNNER_TEMP/ml-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Run the Testing package browser smoke
+        if: matrix.php == '8.4'
+        run: ML_PLAYWRIGHT_PROJECT="$RUNNER_TEMP/ml-browser" bash tests/smoke-runtime.sh
+      - name: Verify API passkeys in Chromium
+        if: matrix.php == '8.4'
+        run: |
           ML_PLAYWRIGHT_MODULE="$RUNNER_TEMP/ml-browser/node_modules/playwright" \
             python3 tests/Browser/run-passkeys-api.py --database sqlite

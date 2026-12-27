@@ -41,3 +41,8 @@ for operation in login/options login/finish enroll/options enroll/finish list re
     fi
 done
 echo 'Passkey routes are disabled by default.'
+
+# Opt in after installing Chromium; ordinary runtime smoke needs only PHP and curl.
+if [[ -n "${ML_PLAYWRIGHT_PROJECT:-}" ]]; then
+    php tests/Browser/testing-smoke.php "http://$address" "$ML_PLAYWRIGHT_PROJECT"
+fi
