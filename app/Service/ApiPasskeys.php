@@ -194,6 +194,9 @@ final readonly class ApiPasskeys
             if ($owner === null || !$this->credentials($db)->deleteForUser($credential, $owner['raw_handle'])) {
                 return null;
             }
+            // Free managed-family capacity as well as invalidating outstanding JWTs.
+            // If SQL later rolls back, an early logout is safer than restoring revoked sessions.
+            $this->tokens->removeAllForUser($id);
             self::query($db, 'UPDATE users SET token_version = token_version + 1 WHERE id = ?', [$id]);
             if ((int) $owner['account_version'] === $version && self::eligible($row)) {
                 self::query($db, 'UPDATE api_passkey_owners SET account_version = ? WHERE user_id = ? AND tenant_id = ? AND rp_id = ?',

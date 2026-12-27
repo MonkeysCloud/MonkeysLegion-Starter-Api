@@ -6,7 +6,7 @@ $root = getenv('ML_API_FIXTURE_DIR') ?: '';
 $engine = getenv('DB_CONNECTION');
 $action = $argv[1] ?? '';
 if (PHP_SAPI !== 'cli' || !is_dir($root) || !str_starts_with(basename($root), 'ml-api-passkeys-')
-    || !in_array($engine, ['mysql', 'sqlite'], true) || !in_array($action, ['initialize', 'enable-totp', 'tokens', 'rotate', 'rejected-refresh', 'delete', 'break-sql', 'restore-sql'], true)) {
+    || !in_array($engine, ['mysql', 'sqlite'], true) || !in_array($action, ['initialize', 'enable-totp', 'tokens', 'rotate', 'rejected-refresh', 'delete', 'break-sql', 'restore-sql', 'fill-families', 'revoke-filler'], true)) {
     exit(2);
 }
 if ($engine === 'sqlite') {
@@ -57,7 +57,7 @@ if ($action === 'enable-totp') {
     exit($update->rowCount() === 1 ? 0 : 1);
 }
 
-if (in_array($action, ['tokens', 'rotate', 'rejected-refresh', 'delete'], true)) {
+if (in_array($action, ['tokens', 'rotate', 'rejected-refresh', 'delete', 'fill-families', 'revoke-filler'], true)) {
     if (!is_file($root . '/initialized')) {
         exit(2);
     }
@@ -75,6 +75,28 @@ if (in_array($action, ['tokens', 'rotate', 'rejected-refresh', 'delete'], true))
             echo json_encode($tokens->toArray(), JSON_THROW_ON_ERROR);
         } catch (MonkeysLegion\Auth\Exception\AuthException $error) {
             exit($action === 'rejected-refresh' ? 0 : 1);
+        }
+    } elseif ($action === 'fill-families' || $action === 'revoke-filler') {
+        $user = $container->get(MonkeysLegion\Auth\Contract\UserProviderInterface::class)->findById(1);
+        if ($user === null) {
+            exit(1);
+        }
+        $limit = MonkeysLegion\Auth\Contract\TokenFamilyStorageInterface::MAX_FAMILIES_PER_USER;
+        if ($action === 'fill-families') {
+            $count = count($auth->listTokenFamilies($user));
+            $last = null;
+            for ($i = $count; $i < $limit; $i++) {
+                $last = $auth->issueTokenPair($user)->familyId;
+            }
+            if ($last === null || count($auth->listTokenFamilies($user)) !== $limit) {
+                exit(1);
+            }
+            echo $last;
+        } else {
+            $family = trim((string) stream_get_contents(STDIN));
+            if (count($auth->listTokenFamilies($user)) !== $limit || !$auth->revokeTokenFamily($user, $family)) {
+                exit(1);
+            }
         }
     } elseif ($action === 'delete') {
         $db->exec('DELETE FROM users WHERE id = 1');
