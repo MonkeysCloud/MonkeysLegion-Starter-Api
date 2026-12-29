@@ -33,7 +33,7 @@
     "require": {
         "php": "^8.4",
         "laminas/laminas-diactoros": "^3.8",
-        "monkeyscloud/monkeyslegion": "^2.2",
+        "monkeyscloud/monkeyslegion": "^2.4",
         "monkeyscloud/monkeyslegion-auth": "^2.3.3",
         "monkeyscloud/monkeyslegion-queue": "^2.0.3",
         "monkeyscloud/monkeyslegion-webauthn": "^1.0",
