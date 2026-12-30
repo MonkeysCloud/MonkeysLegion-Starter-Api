@@ -33,9 +33,10 @@ final class PostController
     {
         $search = $request->getQueryParams()['q'] ?? null;
 
+        $postsWithAuthor = $this->posts->with(['author']);
         $posts = $search !== null
-            ? $this->posts->search($search)
-            : $this->posts->findPublished();
+            ? $postsWithAuthor->search($search)
+            : $postsWithAuthor->findPublished();
 
         return PostResource::collection($posts);
     }
@@ -43,7 +44,7 @@ final class PostController
     #[Route('GET', '/{id:\d+}', name: 'posts.show', summary: 'Get a post by ID', tags: ['Posts'])]
     public function show(ServerRequestInterface $request, string $id): Response
     {
-        $post = $this->posts->findOrFail((int) $id);
+        $post = $this->posts->with(['author'])->findOrFail((int) $id);
 
         return PostResource::make($post);
     }
@@ -65,6 +66,7 @@ final class PostController
     public function publish(string $id): Response
     {
         $post = $this->service->publish((int) $id);
+        $this->posts->load($post, ['author']);
 
         return PostResource::make($post);
     }
