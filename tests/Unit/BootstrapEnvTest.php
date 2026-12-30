@@ -35,8 +35,12 @@ final class BootstrapEnvTest extends TestCase
             self::assertIsString($content);
             self::assertMatchesRegularExpression($expectedEnvPattern, $content);
             if ($existingEnv === null) {
-                self::assertSame(1, preg_match('/^APP_KEY=base64:(.+)$/m', $content, $appKey));
-                self::assertSame(1, preg_match('/^JWT_SECRET=(.+)$/m', $content, $jwtSecret));
+                if (preg_match('/^APP_KEY=base64:(.+)$/m', $content, $appKey) !== 1) {
+                    self::fail('Expected a generated APP_KEY.');
+                }
+                if (preg_match('/^JWT_SECRET=(.+)$/m', $content, $jwtSecret) !== 1) {
+                    self::fail('Expected a generated JWT_SECRET.');
+                }
                 self::assertNotSame(base64_decode($appKey[1], true), hex2bin($jwtSecret[1]));
             }
 

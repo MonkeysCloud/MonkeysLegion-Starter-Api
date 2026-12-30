@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 /**
@@ -8,7 +9,6 @@ declare(strict_types=1);
  */
 
 use MonkeysLegion\I18n\Translator;
-
 use Psr\Http\Message\ServerRequestInterface;
 
 // ── Path Helpers ──────────────────────────────────────────────
@@ -20,6 +20,9 @@ if (!function_exists('base_path')) {
     function base_path(string $path = ''): string
     {
         $base = defined('ML_BASE_PATH') ? ML_BASE_PATH : getcwd();
+        if ($base === false) {
+            throw new \TypeError('Unable to determine the application base path.');
+        }
 
         return $path !== '' ? rtrim($base, '/') . '/' . ltrim($path, '/') : $base;
     }
@@ -135,7 +138,12 @@ if (!function_exists('auth_user_id')) {
         /** @var ServerRequestInterface $req */
         $req = \MonkeysLegion\DI\Container::instance()->get(ServerRequestInterface::class);
 
-        return $req->getAttribute('userId');
+        $userId = $req->getAttribute('userId');
+        if ($userId !== null && !is_int($userId)) {
+            throw new \TypeError('The userId request attribute must be an integer or null.');
+        }
+
+        return $userId;
     }
 }
 

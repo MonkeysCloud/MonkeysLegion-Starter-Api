@@ -64,7 +64,7 @@ if (in_array($action, ['tokens', 'rotate', 'rejected-refresh', 'delete', 'fill-f
     $base = dirname(__DIR__, 2);
     require $base . '/vendor/autoload.php';
     $container = MonkeysLegion\Framework\Application::createWorker($base)->boot();
-    $auth = $container->get(MonkeysLegion\Auth\Service\AuthService::class);
+    $auth = App\Support\TypedService::get($container, MonkeysLegion\Auth\Service\AuthService::class);
     if ($action === 'rotate' || $action === 'rejected-refresh') {
         $refresh = trim((string) stream_get_contents(STDIN));
         try {
@@ -77,7 +77,8 @@ if (in_array($action, ['tokens', 'rotate', 'rejected-refresh', 'delete', 'fill-f
             exit($action === 'rejected-refresh' ? 0 : 1);
         }
     } elseif ($action === 'fill-families' || $action === 'revoke-filler') {
-        $user = $container->get(MonkeysLegion\Auth\Contract\UserProviderInterface::class)->findById(1);
+        $users = App\Support\TypedService::get($container, MonkeysLegion\Auth\Contract\UserProviderInterface::class);
+        $user = $users->findById(1);
         if ($user === null) {
             exit(1);
         }
@@ -128,7 +129,11 @@ $apply = static function (string $file) use ($db, $repo): void {
     if ($sql === false) {
         throw new RuntimeException('Missing fixture migration: ' . $file);
     }
-    foreach (explode(';', preg_replace('/^--.*$/m', '', $sql)) as $statement) {
+    $sql = preg_replace('/^--.*$/m', '', $sql);
+    if ($sql === null) {
+        throw new RuntimeException('Could not strip comments from fixture migration: ' . $file);
+    }
+    foreach (explode(';', $sql) as $statement) {
         if (trim($statement) !== '') {
             $db->exec($statement);
         }

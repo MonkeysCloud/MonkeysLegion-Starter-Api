@@ -40,9 +40,12 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\NullLogger;
+use Tests\Support\JsonResponse;
+use Tests\Support\TestDatabase;
 
 final class AuthPipelineTest extends TestCase
 {
+    /** @return array<string, array{bool}> */
     public static function accountModes(): array
     {
         return ['password only' => [false], 'enrolled TOTP' => [true]];
@@ -87,10 +90,15 @@ final class AuthPipelineTest extends TestCase
                 ConnectionInterface::class => $connection,
                 Encrypter::class => $encrypter,
                 TotpEnrollmentController::class => new TotpEnrollmentController($auth, new TotpEnrollment(
-                    $connection, new PasswordHasher(algorithm: PASSWORD_BCRYPT, bcryptCost: 4), $totp, $encrypter,
+                    $connection,
+                    new PasswordHasher(algorithm: PASSWORD_BCRYPT, bcryptCost: 4),
+                    $totp,
+                    $encrypter,
                 ), new InMemoryRateLimiter(), $state),
                 AuthController::class => new AuthController($users, new UserService(
-                    $users, $this->createStub(EventDispatcherInterface::class), new NullLogger(),
+                    $users,
+                    $this->createStub(EventDispatcherInterface::class),
+                    new NullLogger(),
                 ), $auth),
             ]);
             Container::setInstance($container);
@@ -99,10 +107,14 @@ final class AuthPipelineTest extends TestCase
             (new ControllerScanner($router))->scan(dirname(__DIR__, 2) . '/app/Controller');
             // Test-only endpoint: expose the session synchronizer token to the fixture client.
             $router->get('/fixture-csrf', static function (ServerRequestInterface $request): Response {
-                return Response::json(['token' => $request->getAttribute('session')->token()]);
+                $session = $request->getAttribute('session');
+                self::assertInstanceOf(SessionManager::class, $session);
+                return Response::json(['token' => $session->token()]);
             });
             $endpoint = new readonly class ($router) implements RequestHandlerInterface {
-                public function __construct(private Router $router) {}
+                public function __construct(private Router $router)
+                {
+                }
                 public function handle(ServerRequestInterface $request): ResponseInterface
                 {
                     return $this->router->dispatch($request);
@@ -119,12 +131,15 @@ final class AuthPipelineTest extends TestCase
                 ], $endpoint)->handle($request);
             };
             $request = static fn (string $path, string $method = 'POST'): ServerRequest => new ServerRequest(
-                uri: new Uri('https://app.example.test' . $path), method: $method,
+                uri: new Uri('https://app.example.test' . $path),
+                method: $method,
             );
             $initial = $send($request('/fixture-csrf', 'GET'));
             self::assertSame(200, $initial->getStatusCode());
-            self::assertSame(1, preg_match('/^ml_session=([a-f0-9]{40});/', $initial->getHeaderLine('Set-Cookie'), $cookie));
-            $csrf = json_decode((string) $initial->getBody(), true, flags: JSON_THROW_ON_ERROR)['token'];
+            if (preg_match('/^ml_session=([a-f0-9]{40});/', $initial->getHeaderLine('Set-Cookie'), $cookie) !== 1) {
+                self::fail('Expected the fixture response to set a session cookie.');
+            }
+            $csrf = JsonResponse::stringField(JsonResponse::decode($initial), 'token');
             $post = static fn (string $action, array $body): ServerRequest => $request('/api/v2/auth/' . $action)
                 ->withParsedBody($body)->withCookieParams(['ml_session' => $cookie[1]])
                 ->withHeader('Origin', 'https://app.example.test')->withHeader('X-CSRF-Token', $csrf);
@@ -134,55 +149,59 @@ final class AuthPipelineTest extends TestCase
             $success = $send($login);
             if ($secret !== null) {
                 self::assertSame(202, $success->getStatusCode());
-                $challenge = json_decode((string) $success->getBody(), true, flags: JSON_THROW_ON_ERROR)['data'];
+                $challenge = JsonResponse::data($success);
+                self::assertArrayHasKey('requires_2fa', $challenge);
                 self::assertTrue($challenge['requires_2fa']);
                 self::assertArrayNotHasKey('tokens', $challenge);
                 // Generate an authenticator code for this isolated fixture account.
                 $code = (new \ReflectionMethod($totp, 'generateCode'))->invoke($totp, $secret, intdiv(time(), 30));
-                $confirmation = $post('two-factor', ['challenge_token' => $challenge['challenge_token'], 'code' => $code]);
+                $confirmation = $post('two-factor', ['challenge_token' => JsonResponse::stringField($challenge, 'challenge_token'), 'code' => $code]);
                 self::assertSame(419, $send($confirmation->withoutHeader('X-CSRF-Token'))->getStatusCode());
                 $success = $send($confirmation);
             }
             self::assertSame(200, $success->getStatusCode());
             self::assertSame('private, no-store', $success->getHeaderLine('Cache-Control'));
-            $pair = json_decode((string) $success->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
+            $pair = JsonResponse::tokens($success);
             if (!$enrolled) {
                 $begin = $post('two-factor/enrollment/begin', ['password' => $password]);
                 self::assertSame(401, $send($begin)->getStatusCode());
                 $bearer = 'Bearer ' . $pair['access_token'];
                 $setup = $send($begin->withHeader('Authorization', $bearer));
                 self::assertSame(200, $setup->getStatusCode());
-                self::assertNull($db->query('SELECT two_factor_secret FROM users')->fetchColumn());
-                $data = json_decode((string) $setup->getBody(), true, flags: JSON_THROW_ON_ERROR)['data'];
-                parse_str((string) parse_url($data['provisioning_uri'], PHP_URL_QUERY), $query);
+                self::assertNull(TestDatabase::query($db, 'SELECT two_factor_secret FROM users')->fetchColumn());
+                $data = JsonResponse::data($setup);
+                $provisioningUri = JsonResponse::stringField($data, 'provisioning_uri');
+                parse_str((string) parse_url($provisioningUri, PHP_URL_QUERY), $query);
                 $code = (new \ReflectionMethod($totp, 'generateCode'))->invoke($totp, $query['secret'], intdiv(time(), 30));
-                $finish = $post('two-factor/enrollment/confirm', ['setup_token' => $data['setup_token'], 'code' => $code])
+                $finish = $post('two-factor/enrollment/confirm', ['setup_token' => JsonResponse::stringField($data, 'setup_token'), 'code' => $code])
                     ->withHeader('Authorization', $bearer);
                 $db->exec('UPDATE auth_totp_enrollments SET expires_at = 1');
                 self::assertSame(422, $send($finish)->getStatusCode());
-                self::assertNull($db->query('SELECT two_factor_secret FROM users')->fetchColumn());
+                self::assertNull(TestDatabase::query($db, 'SELECT two_factor_secret FROM users')->fetchColumn());
                 $db->exec('UPDATE auth_totp_enrollments SET expires_at = ' . (time() + 60));
                 $finished = $send($finish);
                 self::assertSame(200, $finished->getStatusCode());
-                $codes = json_decode((string) $finished->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['recovery_codes'];
+                $codes = JsonResponse::arrayField(JsonResponse::data($finished), 'recovery_codes');
                 self::assertCount(8, $codes);
-                self::assertStringStartsWith('enc:v1:', $db->query('SELECT two_factor_secret FROM users')->fetchColumn());
+                $storedSecret = TestDatabase::stringColumn($db, 'SELECT two_factor_secret FROM users');
+                self::assertStringStartsWith('enc:v1:', $storedSecret);
                 self::assertSame(401, $send($finish)->getStatusCode());
                 self::assertSame(401, $send($post('refresh', ['refresh_token' => $pair['refresh_token']]))->getStatusCode());
                 $signIn = static function () use ($send, $login, $post, $codes): ResponseInterface {
                     $response = $send($login);
                     self::assertSame(202, $response->getStatusCode());
-                    $challenge = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['challenge_token'];
-                    return $send($post('two-factor', ['challenge_token' => $challenge, 'code' => $codes[0]]));
+                    $challenge = JsonResponse::stringField(JsonResponse::data($response), 'challenge_token');
+                    return $send($post('two-factor', ['challenge_token' => $challenge, 'code' => JsonResponse::stringField($codes, 0)]));
                 };
                 $recovered = $signIn();
                 self::assertSame(200, $recovered->getStatusCode());
-                self::assertSame(7, (int) $db->query('SELECT COUNT(*) FROM auth_totp_recovery_codes')->fetchColumn());
+                self::assertSame(7, (int) TestDatabase::query($db, 'SELECT COUNT(*) FROM auth_totp_recovery_codes')->fetchColumn());
                 self::assertSame(401, $signIn()->getStatusCode());
-                $pair = json_decode((string) $recovered->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
+                $pair = JsonResponse::tokens($recovered);
                 $step = intdiv(time(), 30);
                 $generator = new \ReflectionMethod($totp, 'generateCode');
                 $freshCode = $generator->invoke($totp, $query['secret'], $step);
+                self::assertIsString($freshCode);
                 $manage = static fn (string $operation, string $access, string $proof, string $currentPassword): ServerRequest =>
                     $post('two-factor/enrollment/' . $operation, ['password' => $currentPassword, 'code' => $proof])
                         ->withHeader('Authorization', 'Bearer ' . $access);
@@ -191,36 +210,39 @@ final class AuthPipelineTest extends TestCase
                 self::assertSame(422, $send($manage('recovery-codes', $pair['access_token'], $freshCode, 'incorrect'))->getStatusCode());
                 $replacement = $send($regenerate);
                 self::assertSame(200, $replacement->getStatusCode());
-                $newCodes = json_decode((string) $replacement->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['recovery_codes'];
+                $newCodes = JsonResponse::arrayField(JsonResponse::data($replacement), 'recovery_codes');
                 self::assertCount(8, $newCodes);
                 self::assertSame(401, $send($regenerate)->getStatusCode());
 
                 $recoverWith = static function (string $recovery) use ($send, $login, $post): ResponseInterface {
                     $response = $send($login);
                     self::assertSame(202, $response->getStatusCode());
-                    $challenge = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['challenge_token'];
+                    $challenge = JsonResponse::stringField(JsonResponse::data($response), 'challenge_token');
                     return $send($post('two-factor', ['challenge_token' => $challenge, 'code' => $recovery]));
                 };
-                self::assertSame(401, $recoverWith($codes[1])->getStatusCode());
-                $newLogin = $recoverWith($newCodes[0]);
+                self::assertSame(401, $recoverWith(JsonResponse::stringField($codes, 1))->getStatusCode());
+                $newLogin = $recoverWith(JsonResponse::stringField($newCodes, 0));
                 self::assertSame(200, $newLogin->getStatusCode());
-                $active = json_decode((string) $newLogin->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens']['access_token'];
+                $activeTokens = JsonResponse::arrayField(JsonResponse::data($newLogin), 'tokens');
+                $active = JsonResponse::stringField($activeTokens, 'access_token');
                 self::assertSame(422, $send($manage('disable', $active, $freshCode, $password))->getStatusCode());
                 $nextCode = $generator->invoke($totp, $query['secret'], $step + 1);
+                self::assertIsString($nextCode);
                 self::assertSame(204, $send($manage('disable', $active, $nextCode, $password))->getStatusCode());
-                self::assertNull($db->query('SELECT two_factor_secret FROM users')->fetchColumn());
-                self::assertSame(0, (int) $db->query('SELECT COUNT(*) FROM auth_totp_recovery_codes')->fetchColumn());
+                self::assertNull(TestDatabase::query($db, 'SELECT two_factor_secret FROM users')->fetchColumn());
+                self::assertSame(0, (int) TestDatabase::query($db, 'SELECT COUNT(*) FROM auth_totp_recovery_codes')->fetchColumn());
                 $passwordLogin = $send($login);
                 self::assertSame(200, $passwordLogin->getStatusCode());
-                $pair = json_decode((string) $passwordLogin->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
+                $pair = JsonResponse::tokens($passwordLogin);
             }
             $refresh = $send($post('refresh', ['refresh_token' => $pair['refresh_token']]));
             self::assertSame(200, $refresh->getStatusCode());
-            $rotated = json_decode((string) $refresh->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
+            $rotated = JsonResponse::tokens($refresh);
             self::assertSame(204, $send($post('logout', [])->withHeader('Authorization', 'Bearer ' . $rotated['access_token']))->getStatusCode());
             self::assertSame(401, $send($post('refresh', ['refresh_token' => $rotated['refresh_token']]))->getStatusCode());
         } finally {
             foreach (new \FilesystemIterator($dir) as $file) {
+                self::assertInstanceOf(\SplFileInfo::class, $file);
                 unlink($file->getPathname());
             }
             rmdir($dir);

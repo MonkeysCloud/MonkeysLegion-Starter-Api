@@ -20,7 +20,8 @@ final readonly class StarterAccountService
         private ConnectionInterface $connection,
         private PasswordHasher $hasher,
         private Config $config,
-    ) {}
+    ) {
+    }
 
     /** Returns a credential for private delivery, or null if the account no longer exists. */
     public function issue(AccountAction $action, int $userId): ?string
@@ -159,6 +160,7 @@ final readonly class StarterAccountService
         $stmt = $db->prepare('SELECT email, token_version, email_verified_at FROM users WHERE id = ?'
             . ($lock && $db->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : ''));
         $stmt->execute([$id]);
+        /** @var array{email: string, token_version: int|string, email_verified_at: ?string}|false $row */
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         $stmt->closeCursor();
         if ($row === false) {

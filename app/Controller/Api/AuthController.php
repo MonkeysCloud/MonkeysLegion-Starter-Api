@@ -28,7 +28,8 @@ final readonly class AuthController
         private UserRepository $users,
         private UserService $userService,
         private AuthService $auth,
-    ) {}
+    ) {
+    }
 
     #[Route('POST', '/login', name: 'auth.login')]
     #[Throttle(max: 5, per: 60)]
@@ -162,6 +163,7 @@ final readonly class AuthController
         return self::reply(['error' => 'Invalid credentials'], 401);
     }
 
+    /** @param array<string, mixed> $body */
     private static function reply(array $body, int $status): Response
     {
         return Response::json($body, $status)->withHeader('Cache-Control', 'no-store');

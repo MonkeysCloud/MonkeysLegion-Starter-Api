@@ -16,6 +16,8 @@ use MonkeysLegion\Database\Contracts\ConnectionInterface;
 use MonkeysLegion\Mlc\Config;
 use PDO;
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
+use Tests\Support\TestDatabase;
 
 final class StarterAccountServiceTest extends TestCase
 {
@@ -26,7 +28,7 @@ final class StarterAccountServiceTest extends TestCase
         self::assertIsString($old);
         $db->exec("UPDATE users SET email = 'changed@example.test', token_version = 2 WHERE id = 1");
         self::assertFalse($service->verifyEmail($old));
-        self::assertNull($db->query('SELECT email_verified_at FROM users')->fetchColumn());
+        self::assertNull(TestDatabase::query($db, 'SELECT email_verified_at FROM users')->fetchColumn());
         $current = $service->issue(AccountAction::VerifyEmail, 1);
         self::assertIsString($current);
         self::assertTrue($service->verifyEmail($current));
@@ -43,9 +45,9 @@ final class StarterAccountServiceTest extends TestCase
         $password = 'Fixture-' . bin2hex(random_bytes(12)) . '!';
         self::assertTrue($service->resetPassword($one, $password));
         self::assertFalse($service->resetPassword($two, 'Ignored-' . bin2hex(random_bytes(12)) . '!'));
-        self::assertTrue(password_verify($password, (string) $db->query('SELECT password_hash FROM users')->fetchColumn()));
-        self::assertSame(2, (int) $db->query('SELECT token_version FROM users')->fetchColumn());
-        self::assertNull($db->query('SELECT remember_token FROM users')->fetchColumn());
+        self::assertTrue(password_verify($password, (string) TestDatabase::query($db, 'SELECT password_hash FROM users')->fetchColumn()));
+        self::assertSame(2, (int) TestDatabase::query($db, 'SELECT token_version FROM users')->fetchColumn());
+        self::assertNull(TestDatabase::query($db, 'SELECT remember_token FROM users')->fetchColumn());
     }
 
     public function testSignedResetDoesNotDowngradeAndConsumesOnlyOnce(): void
@@ -68,14 +70,14 @@ final class StarterAccountServiceTest extends TestCase
         self::assertNotNull($signer);
         self::assertFalse($service->resetPassword($signer->sign($raw, time() - 1), $password));
         self::assertFalse($service->verifyEmail($signed));
-        self::assertSame(2, (int) $db->query('SELECT COUNT(*) FROM auth_account_actions')->fetchColumn());
+        self::assertSame(2, (int) TestDatabase::query($db, 'SELECT COUNT(*) FROM auth_account_actions')->fetchColumn());
 
         self::assertTrue($service->resetPassword($signed, $password));
         self::assertFalse($service->resetPassword($signed, 'Other-test-password!'));
         self::assertFalse($service->resetPassword($sibling, 'Other-test-password!'));
-        self::assertTrue(password_verify($password, (string) $db->query('SELECT password_hash FROM users')->fetchColumn()));
-        self::assertSame(2, (int) $db->query('SELECT token_version FROM users')->fetchColumn());
-        self::assertNull($db->query('SELECT remember_token FROM users')->fetchColumn());
+        self::assertTrue(password_verify($password, (string) TestDatabase::query($db, 'SELECT password_hash FROM users')->fetchColumn()));
+        self::assertSame(2, (int) TestDatabase::query($db, 'SELECT token_version FROM users')->fetchColumn());
+        self::assertNull(TestDatabase::query($db, 'SELECT remember_token FROM users')->fetchColumn());
     }
 
     public function testDatabaseExpiryStillAppliesToSignedCredential(): void
@@ -85,13 +87,13 @@ final class StarterAccountServiceTest extends TestCase
         self::assertIsString($signed);
         $db->exec('UPDATE auth_account_actions SET expires_at = 1');
         self::assertFalse($service->resetPassword($signed, 'Test-only-password!'));
-        self::assertSame(1, (int) $db->query('SELECT token_version FROM users')->fetchColumn());
+        self::assertSame(1, (int) TestDatabase::query($db, 'SELECT token_version FROM users')->fetchColumn());
     }
 
     public function testResetInvalidatesExistingSessionAndRememberCookieAtTheGuard(): void
     {
         [$db, $service] = $this->fixture();
-        if (!method_exists(SessionGuard::class, 'reset')) {
+        if (!(new ReflectionClass(SessionGuard::class))->hasMethod('reset')) {
             self::markTestSkipped('Requires the local resettable SessionGuard.');
         }
         $connection = $this->createStub(ConnectionInterface::class);

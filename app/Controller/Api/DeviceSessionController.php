@@ -79,7 +79,10 @@ final readonly class DeviceSessionController
         }
 
         // Resolve the owner from the verified subject, never from the request payload or route.
-        $user = $this->users->findById($claims['sub']);
+        // JWT decoding inside validateAccessToken() guarantees an int|string subject.
+        /** @var int|string $subject */
+        $subject = $claims['sub'];
+        $user = $this->users->findById($subject);
         return $user !== null && $user->getTokenVersion() === ($claims['ver'] ?? null)
             ? $user
             : self::reject('Managed access token required.', 401);

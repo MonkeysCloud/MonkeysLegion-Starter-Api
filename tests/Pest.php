@@ -1,63 +1,25 @@
 <?php
+
 declare(strict_types=1);
 
 /**
- * MonKeysLegion Framework — Pest PHP Bootstrap
+ * Optional Pest configuration examples. This starter uses PHPUnit by default;
+ * do not use this file as PHPUnit's bootstrap.
  *
- * Load this file in your phpunit.xml as a bootstrap to enable Pest support.
+ * In a project that installs Pest, configure a base test case and concerns for
+ * the relevant Pest tests. For example, for tests in tests/PestFeature:
  *
- * Usage in tests/Pest.php:
- *   <?php
- *   declare(strict_types=1);
+ *   pest()->extend(\MonkeysLegion\Testing\TestCase::class)
+ *       ->use(\MonkeysLegion\Testing\Concerns\FakesServices::class)
+ *       ->in('PestFeature');
  *
- *   uses(\MonkeysLegion\Testing\TestCase::class);
- *   uses(\MonkeysLegion\Testing\PestAdapter::class);
- *   uses(\MonkeysLegion\Testing\Concerns\RefreshDatabase::class);
- *   uses(\MonkeysLegion\Testing\Concerns\InteractsWithDatabase::class);
- *   uses(\MonkeysLegion\Testing\Concerns\FakesServices::class);
+ * Call the concern methods from a Pest test closure or hook, where $this is
+ * the test case: $this->fakeQueue(), $this->fakeMail(), $this->fakeEvents().
  *
- *   // Architecture testing
- *   arch('it uses strict types in all PHP files')
- *       ->expect('App\\')
- *       ->toUseStrictTypes();
+ * Sample architecture checks for a Pest test file:
  *
- *   arch('controllers are final')
- *       ->expect('App\\Controller\\')
- *       ->toBeFinal();
+ *   arch('application code uses strict types')->expect('App\\')->toUseStrictTypes();
+ *   arch('controllers are final')->expect('App\\Controller\\')->toBeFinal();
  *
- *   arch('entities use strict types')
- *       ->expect('App\\Entity\\')
- *       ->toUseStrictTypes();
- *
- *   // Example test
- *   it('can get homepage', function () {
- *       $this->get('/')->assertOk();
- *   });
+ * The PHPUnit homepage smoke tests already live in tests/Feature/HomePageTest.php.
  */
-
-// This file is a documentation bootstrap. It only loads if Pest is installed.
-if (!class_exists(\Pest\Pest::class)) {
-    return;
-}
-
-// Register global helper functions for Pest tests
-if (!function_exists('fakeQueue')) {
-    function fakeQueue(): \MonkeysLegion\Testing\Fakes\QueueFake
-    {
-        return test()->fakeQueue();
-    }
-}
-
-if (!function_exists('fakeMail')) {
-    function fakeMail(): \MonkeysLegion\Testing\Fakes\MailFake
-    {
-        return test()->fakeMail();
-    }
-}
-
-if (!function_exists('fakeEvents')) {
-    function fakeEvents(): \MonkeysLegion\Testing\Fakes\EventFake
-    {
-        return test()->fakeEvents();
-    }
-}

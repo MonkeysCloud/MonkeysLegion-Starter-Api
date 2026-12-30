@@ -4,23 +4,27 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Support\TypedService;
 use LogicException;
 use MonkeysLegion\Auth\Contract\ChallengeReplayStoreInterface;
 use MonkeysLegion\Auth\Contract\RateLimiterInterface;
 use MonkeysLegion\Auth\Contract\TokenFamilyStorageInterface;
 use MonkeysLegion\Auth\Contract\TokenStorageInterface;
+use MonkeysLegion\Auth\Contract\TotpReplayStoreInterface;
 use MonkeysLegion\Auth\Contract\UserProviderInterface;
 use MonkeysLegion\Auth\Service\AuthService;
 use MonkeysLegion\Auth\Service\JwtService;
 use MonkeysLegion\Auth\Service\PasswordHasher;
 use MonkeysLegion\Auth\TwoFactor\TotpProvider;
 use MonkeysLegion\Contracts\AbstractServiceProvider;
+use MonkeysLegion\Core\Attribute\Provider;
 use MonkeysLegion\DI\Container;
-use MonkeysLegion\Framework\Attributes\Provider;
 use MonkeysLegion\Mlc\Config;
 use Psr\EventDispatcher\EventDispatcherInterface;
+use ReflectionClass;
 
-#[Provider(context: 'http')]
+// Preserve the all-context discovery previously supplied by AbstractServiceProvider.
+#[Provider]
 final class DeviceSessionsProvider extends AbstractServiceProvider
 {
     public const string ENABLED = 'device_sessions.enabled';
@@ -37,10 +41,11 @@ final class DeviceSessionsProvider extends AbstractServiceProvider
         }
 
         // Fail at HTTP boot rather than silently issuing unmanaged credentials or accepting a downgrade.
+        $authService = new ReflectionClass(AuthService::class);
         if (
             !interface_exists(TokenFamilyStorageInterface::class)
-            || !method_exists(AuthService::class, 'listTokenFamilies')
-            || !method_exists(AuthService::class, 'revokeTokenFamily')
+            || !$authService->hasMethod('listTokenFamilies')
+            || !$authService->hasMethod('revokeTokenFamily')
         ) {
             throw new LogicException('Managed JWT device sessions require an Auth version with token family support.');
         }
@@ -53,15 +58,23 @@ final class DeviceSessionsProvider extends AbstractServiceProvider
         // Keep core state configuration: the JWT guard and AuthService must use the same store.
         // When the opt-in is off the core AuthService binding remains untouched.
         $container->set(AuthService::class, static fn (Container $c): AuthService => new AuthService(
-            users: $c->get(UserProviderInterface::class),
-            hasher: $c->get(PasswordHasher::class),
-            jwt: $c->get(JwtService::class),
+            users: TypedService::get($c, UserProviderInterface::class),
+            hasher: TypedService::get($c, PasswordHasher::class),
+            jwt: TypedService::get($c, JwtService::class),
             tokenStorage: $storage,
-            rateLimiter: $c->get(RateLimiterInterface::class),
-            twoFactor: $c->get(TotpProvider::class),
-            events: $c->has(EventDispatcherInterface::class) ? $c->get(EventDispatcherInterface::class) : null,
-            challengeReplayStore: $c->get(ChallengeReplayStoreInterface::class),
-            totpReplayStore: $c->get(ChallengeReplayStoreInterface::class),
+            rateLimiter: TypedService::get($c, RateLimiterInterface::class, nullable: true),
+            twoFactor: TypedService::get($c, TotpProvider::class, nullable: true),
+            events: $c->has(EventDispatcherInterface::class)
+                ? TypedService::get($c, EventDispatcherInterface::class, nullable: true)
+                : null,
+            challengeReplayStore: TypedService::get($c, ChallengeReplayStoreInterface::class, nullable: true),
+            // The core Auth provider binds both replay contracts to this store.
+            totpReplayStore: TypedService::get(
+                $c,
+                TotpReplayStoreInterface::class,
+                nullable: true,
+                id: ChallengeReplayStoreInterface::class,
+            ),
             manageTokenFamilies: true,
         ));
     }

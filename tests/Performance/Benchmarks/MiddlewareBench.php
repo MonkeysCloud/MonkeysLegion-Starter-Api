@@ -1,12 +1,13 @@
 <?php
+
 declare(strict_types=1);
 
 namespace Tests\Performance\Benchmarks;
 
-use MonkeysLegion\Http\Middleware\MiddlewareDispatcher;
-use MonkeysLegion\Http\Message\Request;
+use MonkeysLegion\Http\Factory\HttpFactory;
 use MonkeysLegion\Http\Message\Response;
 use MonkeysLegion\Http\Message\Stream;
+use MonkeysLegion\Http\MiddlewareDispatcher;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
@@ -17,12 +18,14 @@ use Psr\Http\Server\RequestHandlerInterface;
  */
 final class MiddlewareBench
 {
+    private ServerRequestInterface $request;
     private MiddlewareDispatcher $dispatcher1;
     private MiddlewareDispatcher $dispatcher5;
     private MiddlewareDispatcher $dispatcher10;
 
     public function __construct()
     {
+        $this->request = (new HttpFactory())->createServerRequest('GET', 'http://localhost:8080/test');
         $this->dispatcher1 = $this->buildDispatcher(1);
         $this->dispatcher5 = $this->buildDispatcher(5);
         $this->dispatcher10 = $this->buildDispatcher(10);
@@ -35,7 +38,7 @@ final class MiddlewareBench
      */
     public function benchPipeline1(): void
     {
-        $this->dispatcher1->handle($this->makeRequest());
+        $this->dispatcher1->handle($this->request);
     }
 
     /**
@@ -45,7 +48,7 @@ final class MiddlewareBench
      */
     public function benchPipeline5(): void
     {
-        $this->dispatcher5->handle($this->makeRequest());
+        $this->dispatcher5->handle($this->request);
     }
 
     /**
@@ -55,7 +58,7 @@ final class MiddlewareBench
      */
     public function benchPipeline10(): void
     {
-        $this->dispatcher10->handle($this->makeRequest());
+        $this->dispatcher10->handle($this->request);
     }
 
     private function buildDispatcher(int $middlewareCount): MiddlewareDispatcher
@@ -69,11 +72,6 @@ final class MiddlewareBench
             $middleware,
             new FinalHandler(),
         );
-    }
-
-    private function makeRequest(): ServerRequestInterface
-    {
-        return new Request('GET', 'http://localhost:8080/test', []);
     }
 }
 

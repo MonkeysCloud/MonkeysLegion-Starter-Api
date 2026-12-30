@@ -18,7 +18,8 @@ final readonly class TotpEnrollment
         private PasswordHasher $passwords,
         private TotpProvider $totp,
         private Encrypter $encrypter,
-    ) {}
+    ) {
+    }
 
     /** @return array{setup_token: string, provisioning_uri: string}|null */
     public function begin(int $id, int $version, #[\SensitiveParameter] string $password): ?array
@@ -30,6 +31,7 @@ final readonly class TotpEnrollment
             $lock = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
             $query = $db->prepare('SELECT token_version, email, password_hash, two_factor_secret FROM users WHERE id = ?' . $lock);
             $query->execute([$id]);
+            /** @var array{token_version: int|string, email: string, password_hash: string, two_factor_secret: ?string}|null $account */
             $account = $query->fetch(PDO::FETCH_ASSOC) ?: null;
             $query->closeCursor();
             if ($account === null || (int) $account['token_version'] !== $version || $account['two_factor_secret'] !== null
@@ -88,9 +90,7 @@ final readonly class TotpEnrollment
             }
             return $codes;
         } catch (\Throwable $error) {
-            if ($db->inTransaction()) {
-                $db->rollBack();
-            }
+            AccountTransaction::rollBackIfOpen($db);
             throw $error;
         }
     }
@@ -113,6 +113,7 @@ final readonly class TotpEnrollment
         }
         $lookup = $db->prepare('SELECT password_hash, two_factor_secret FROM users WHERE id = ? AND token_version = ?');
         $lookup->execute([$id, $version]);
+        /** @var array{password_hash: string, two_factor_secret: ?string}|false $account */
         $account = $lookup->fetch(PDO::FETCH_ASSOC);
         $lookup->closeCursor();
         if ($account === false || !is_string($account['two_factor_secret'])
@@ -143,9 +144,7 @@ final readonly class TotpEnrollment
             }
             return $codes;
         } catch (\Throwable $error) {
-            if ($db->inTransaction()) {
-                $db->rollBack();
-            }
+            AccountTransaction::rollBackIfOpen($db);
             throw $error;
         }
     }

@@ -52,6 +52,10 @@ For database-backed API endpoints, prepare your schema using the [database guide
 
 For email verification or password reset, see the [account-action setup guide](docs/guides/starter-account-actions.md). Test signed-out access, code delivery, and the deployment's security settings before enabling recovery in production.
 
+## Deployment verification
+
+The runtime and Chromium smoke tests run locally or in CI against loopback services. Hosted HTTPS verification, production mail delivery, and end-to-end production testing are deferred. This starter has not been tested in production. Before enabling account actions or passkeys in a deployment, verify the actual HTTPS origin and test delivery through your production mail provider.
+
 ## Upgrade an existing app
 
 Work on a branch, back up persistent data, and keep your app source and configuration. Do not install a new project over an existing app.
@@ -62,4 +66,6 @@ For optional source rewrites, install [MonkeysLegion Rector 1.x](https://packagi
 
 ## Tests and documentation
 
-Run `composer test` with PDO SQLite enabled for SQLite tests. See the [local guides](docs/index.md), [versioned docs and `llms.txt`](https://monkeyscloud.github.io/MonkeysLegion-Skeleton/llms.txt) and [security reporting policy](SECURITY.md). This project is [MIT licensed](LICENSE).
+Run `composer check` for PSR-12 style, PHPStan level 9, and PHPUnit. Use `composer cs-fix` to apply formatting. Enable PDO SQLite for the SQLite tests. CI also tests and audits the lowest and highest Composer resolutions on PHP 8.4 and 8.5.
+
+See the [local guides](docs/index.md), [versioned docs and `llms.txt`](https://monkeyscloud.github.io/MonkeysLegion-Skeleton/llms.txt) and [security reporting policy](SECURITY.md). This project is [MIT licensed](LICENSE).

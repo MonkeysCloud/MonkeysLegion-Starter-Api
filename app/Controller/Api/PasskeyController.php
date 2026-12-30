@@ -27,25 +27,44 @@ final readonly class PasskeyController
         private AuthService $auth,
         private RateLimiterInterface $limiter,
         private LoggerInterface $logger,
-    ) {}
+    ) {
+    }
 
     #[Route('POST', '/login/options', name: 'auth.passkeys.login.options')]
-    public function loginOptions(ServerRequestInterface $request): Response { return $this->handle($request, 'login-options'); }
+    public function loginOptions(ServerRequestInterface $request): Response
+    {
+        return $this->handle($request, 'login-options');
+    }
 
     #[Route('POST', '/login/finish', name: 'auth.passkeys.login.finish')]
-    public function loginFinish(ServerRequestInterface $request): Response { return $this->handle($request, 'login-finish'); }
+    public function loginFinish(ServerRequestInterface $request): Response
+    {
+        return $this->handle($request, 'login-finish');
+    }
 
     #[Route('POST', '/enroll/options', name: 'auth.passkeys.enroll.options')]
-    public function enrollOptions(ServerRequestInterface $request): Response { return $this->handle($request, 'enroll-options'); }
+    public function enrollOptions(ServerRequestInterface $request): Response
+    {
+        return $this->handle($request, 'enroll-options');
+    }
 
     #[Route('POST', '/enroll/finish', name: 'auth.passkeys.enroll.finish')]
-    public function enrollFinish(ServerRequestInterface $request): Response { return $this->handle($request, 'enroll-finish'); }
+    public function enrollFinish(ServerRequestInterface $request): Response
+    {
+        return $this->handle($request, 'enroll-finish');
+    }
 
     #[Route('POST', '/list', name: 'auth.passkeys.list')]
-    public function list(ServerRequestInterface $request): Response { return $this->handle($request, 'list'); }
+    public function list(ServerRequestInterface $request): Response
+    {
+        return $this->handle($request, 'list');
+    }
 
     #[Route('POST', '/remove', name: 'auth.passkeys.remove')]
-    public function remove(ServerRequestInterface $request): Response { return $this->handle($request, 'remove'); }
+    public function remove(ServerRequestInterface $request): Response
+    {
+        return $this->handle($request, 'remove');
+    }
 
     private function handle(ServerRequestInterface $request, string $operation): Response
     {
@@ -98,14 +117,14 @@ final readonly class PasskeyController
             if ($actor !== null && !$this->limiter->attempt('api-passkeys:account:' . $actor[0] . ':' . $operation, 8, 60)) {
                 return self::reject('Too many requests.', 429);
             }
-            if (str_ends_with($operation, '-finish')) {
+            if ($actor === null || str_ends_with($operation, '-finish')) {
                 $ticket = self::field($input, 'ticket', 64) ?? '';
                 $registration = $operation === 'enroll-finish';
                 $credential = self::credential($input['credential'] ?? null, $origin, $registration);
                 if (!preg_match('/\A[a-f0-9]{64}\z/', $ticket) || $credential === null) {
                     return self::reject('Invalid request.', 422);
                 }
-                $result = $registration ? $this->passkeys->finishEnrollment($actor, $ticket, $credential)
+                $result = $registration && $actor !== null ? $this->passkeys->finishEnrollment($actor, $ticket, $credential)
                     : $this->passkeys->finishLogin($ticket, $credential);
             } else {
                 $password = self::field($input, 'password', 72);
@@ -135,6 +154,7 @@ final readonly class PasskeyController
         }
     }
 
+    /** @return array{int, int, non-empty-string}|null User ID, account version, and device family. */
     private function actor(ServerRequestInterface $request): ?array
     {
         $header = $request->getHeaderLine('Authorization');
@@ -148,6 +168,7 @@ final readonly class PasskeyController
         return $id !== false && is_int($version) && is_string($family) && $family !== '' ? [$id, $version, $family] : null;
     }
 
+    /** @return array<string, string>|null */
     private static function credential(mixed $input, string $origin, bool $registration): ?array
     {
         if (!is_array($input)) {
@@ -172,12 +193,14 @@ final readonly class PasskeyController
             && ($data['crossOrigin'] ?? false) === false && !array_key_exists('topOrigin', $data) ? $result : null;
     }
 
+    /** @param array<array-key, mixed> $data */
     private static function field(array $data, string $key, int $limit): ?string
     {
         $value = $data[$key] ?? null;
         return is_string($value) && $value !== '' && strlen($value) <= $limit && !str_contains($value, "\0") ? $value : null;
     }
 
+    /** @param array<array-key, mixed> $data */
     private static function reply(array $data): Response
     {
         return Response::json(['data' => $data])->withHeader('Cache-Control', 'no-store');
