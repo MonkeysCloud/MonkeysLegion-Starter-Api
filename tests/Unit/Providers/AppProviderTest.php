@@ -1,9 +1,11 @@
 <?php
+
 declare(strict_types=1);
 
 namespace Tests\Unit\Providers;
 
 use App\Providers\AppProvider;
+use MonkeysLegion\Core\Attribute\Provider;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -12,22 +14,18 @@ use PHPUnit\Framework\TestCase;
 final class AppProviderTest extends TestCase
 {
     #[Test]
-    public function getDefinitionsReturnsArray(): void
+    public function hasNoDefaultCustomBindings(): void
     {
         $provider = new AppProvider();
-        $definitions = $provider->getDefinitions();
 
-        $this->assertIsArray($definitions);
+        $this->assertSame([], $provider->getDefinitions());
     }
 
     #[Test]
     public function hasProviderAttribute(): void
     {
         $ref = new \ReflectionClass(AppProvider::class);
-        $attrs = $ref->getAttributes();
-        $names = array_map(fn(\ReflectionAttribute $a) => $a->getName(), $attrs);
-
-        $this->assertContains('MonkeysLegion\Framework\Attributes\Provider', $names);
+        $this->assertCount(1, $ref->getAttributes(Provider::class));
     }
 
     #[Test]

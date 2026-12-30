@@ -24,7 +24,8 @@ final readonly class TotpEnrollmentController
         private TotpEnrollment $enrollment,
         private RateLimiterInterface $limiter,
         private ChallengeReplayStoreInterface $replay,
-    ) {}
+    ) {
+    }
 
     #[Route('POST', '/begin', name: 'auth.totp.begin')]
     public function begin(ServerRequestInterface $request): Response
@@ -100,6 +101,7 @@ final readonly class TotpEnrollmentController
             : self::reply(['data' => $result], 200);
     }
 
+    /** @param array<string, mixed> $body */
     private static function reply(array $body, int $status): Response
     {
         return Response::json($body, $status)->withHeader('Cache-Control', 'no-store');

@@ -19,6 +19,7 @@ use MonkeysLegion\Queue\Contracts\QueueDispatcherInterface;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\TestDatabase;
 
 final class AccountActionControllerTest extends TestCase
 {
@@ -65,7 +66,7 @@ final class AccountActionControllerTest extends TestCase
         self::assertSame(202, $known->getStatusCode());
         self::assertSame(202, $unknown->getStatusCode());
         self::assertSame((string) $known->getBody(), (string) $unknown->getBody());
-        self::assertSame(0, (int) $db->query('SELECT COUNT(*) FROM auth_account_actions')->fetchColumn());
+        self::assertSame(0, (int) TestDatabase::query($db, 'SELECT COUNT(*) FROM auth_account_actions')->fetchColumn());
 
         $token = null;
         $mail = $this->createMock(TransportInterface::class);
@@ -83,7 +84,7 @@ final class AccountActionControllerTest extends TestCase
         }
         self::assertIsString($token);
         self::assertStringNotContainsString($token, (string) $known->getBody());
-        self::assertSame(1, (int) $db->query('SELECT COUNT(*) FROM auth_account_actions')->fetchColumn());
+        self::assertSame(1, (int) TestDatabase::query($db, 'SELECT COUNT(*) FROM auth_account_actions')->fetchColumn());
         $confirmation = $request->withParsedBody(['token' => $token, 'password' => 'Test-only-password!']);
         $result = $controller->confirmPassword($confirmation);
         self::assertSame(200, $result->getStatusCode());
@@ -119,13 +120,15 @@ final class AccountActionControllerTest extends TestCase
         self::assertSame(202, $known->getStatusCode());
         self::assertSame(202, $unknown->getStatusCode());
         self::assertSame((string) $known->getBody(), (string) $unknown->getBody());
-        self::assertSame(0, (int) $db->query('SELECT COUNT(*) FROM auth_account_actions')->fetchColumn());
+        self::assertSame(0, (int) TestDatabase::query($db, 'SELECT COUNT(*) FROM auth_account_actions')->fetchColumn());
 
         $token = null;
         $mail = $this->createMock(TransportInterface::class);
         $mail->expects(self::once())->method('send')->willReturnCallback(static function (Message $message) use (&$token): void {
             self::assertSame('member@example.test', $message->getTo());
-            self::assertSame(1, preg_match('/\b[a-f0-9]{64}\b/', $message->getContent(), $match));
+            if (preg_match('/\b[a-f0-9]{64}\b/', $message->getContent(), $match) !== 1) {
+                self::fail('Expected the email to contain a confirmation code.');
+            }
             $token = $match[0];
         });
         foreach ($jobs as $job) {

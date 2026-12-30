@@ -4,8 +4,6 @@ parameters:
         - src
         - app
         - tests
-    excludePaths:
-        - vendor
     bootstrapFiles:
         - tests/phpstan-bootstrap.php
     tmpDir: var/cache/phpstan

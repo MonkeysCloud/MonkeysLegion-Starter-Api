@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace Tests\Unit\Controller;
@@ -11,9 +12,11 @@ use App\Service\PostService;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
+use Tests\Support\JsonResponse;
 
 #[CoversClass(PostController::class)]
 final class PostControllerTest extends TestCase
@@ -44,9 +47,8 @@ final class PostControllerTest extends TestCase
         return $post;
     }
 
-    private function makeController(?PostRepository $repo = null): PostController
+    private function makeController(PostRepository&MockObject $repo): PostController
     {
-        $repo = $repo ?? $this->createMock(PostRepository::class);
         $repo->method('with')->with(['author'])->willReturnSelf();
         $service = new PostService(
             $repo,
@@ -57,6 +59,7 @@ final class PostControllerTest extends TestCase
         return new PostController($service, $repo);
     }
 
+    /** @param array<string, string> $queryParams */
     private function mockRequest(array $queryParams = []): ServerRequestInterface
     {
         $request = $this->createMock(ServerRequestInterface::class);
@@ -74,8 +77,7 @@ final class PostControllerTest extends TestCase
         $response = $controller->index($this->mockRequest());
 
         $this->assertSame(200, $response->getStatusCode());
-        $body = json_decode((string) $response->getBody(), true);
-        $this->assertCount(2, $body['data']);
+        $this->assertCount(2, JsonResponse::data($response));
     }
 
     #[Test]
@@ -88,8 +90,7 @@ final class PostControllerTest extends TestCase
         $response = $controller->index($this->mockRequest(['q' => 'hello']));
 
         $this->assertSame(200, $response->getStatusCode());
-        $body = json_decode((string) $response->getBody(), true);
-        $this->assertCount(1, $body['data']);
+        $this->assertCount(1, JsonResponse::data($response));
     }
 
     #[Test]

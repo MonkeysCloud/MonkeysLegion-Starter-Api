@@ -19,6 +19,7 @@ use PDO;
 use PHPUnit\Framework\TestCase;
 use MonkeysLegion\Auth\RateLimit\InMemoryRateLimiter;
 use MonkeysLegion\Auth\Storage\InMemoryTokenStorage;
+use Tests\Support\TestDatabase;
 
 final class AccountDeletionTest extends TestCase
 {
@@ -55,8 +56,8 @@ final class AccountDeletionTest extends TestCase
         $body['code'] = (new \ReflectionMethod($totp, 'generateCode'))->invoke($totp, $secret, intdiv(time(), 30));
         self::assertSame(204, $controller->submit($request->withParsedBody($body))->getStatusCode());
         self::assertNull($auth->getUserFromToken($jwt->issueAccessToken(['sub' => 1, 'ver' => 1])));
-        self::assertSame([2], $db->query('SELECT id FROM users')->fetchAll(PDO::FETCH_COLUMN));
-        self::assertSame([2], $db->query('SELECT user_id FROM auth_totp_recovery_codes')->fetchAll(PDO::FETCH_COLUMN));
-        self::assertSame(['b'], $db->query('SELECT digest FROM auth_account_actions')->fetchAll(PDO::FETCH_COLUMN));
+        self::assertSame([2], TestDatabase::query($db, 'SELECT id FROM users')->fetchAll(PDO::FETCH_COLUMN));
+        self::assertSame([2], TestDatabase::query($db, 'SELECT user_id FROM auth_totp_recovery_codes')->fetchAll(PDO::FETCH_COLUMN));
+        self::assertSame(['b'], TestDatabase::query($db, 'SELECT digest FROM auth_account_actions')->fetchAll(PDO::FETCH_COLUMN));
     }
 }

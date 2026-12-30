@@ -25,6 +25,7 @@
 !/var/cache/.gitkeep
 /var/log/*
 !/var/log/.gitkeep
+/var/logs/
 /var/sessions/*
 !/var/sessions/.gitkeep
 /var/migrations/*

@@ -1,25 +1,28 @@
 <?php
+
 declare(strict_types=1);
 
 namespace Tests\Performance\Benchmarks;
 
-use MonkeysLegion\Http\Message\Request;
 use MonkeysLegion\Http\Message\Response;
+use MonkeysLegion\Http\Message\ServerRequest;
 use MonkeysLegion\Http\Message\Stream;
+use MonkeysLegion\Http\Message\Uri;
 
 /**
  * Benchmark HTTP message creation and serialization.
  */
 final class HttpBench
 {
-    private string $jsonPayload;
+    /** @var array{data: list<array{id: int, name: string}>, meta: array{total: int, page: int}} */
+    private array $jsonPayload;
 
     public function __construct()
     {
-        $this->jsonPayload = json_encode([
-            'data' => array_map(fn($i) => ['id' => $i, 'name' => "Item {$i}"], range(1, 50)),
+        $this->jsonPayload = [
+            'data' => array_map(fn (int $i) => ['id' => $i, 'name' => "Item {$i}"], range(1, 50)),
             'meta' => ['total' => 50, 'page' => 1],
-        ]);
+        ];
     }
 
     /**
@@ -47,9 +50,14 @@ final class HttpBench
      * @Iterations(10)
      * @Warmup(2)
      */
-    public function benchCreateRequest(): void
+    public function benchCreateRequest(): ServerRequest
     {
-        new Request('GET', 'http://localhost:8080/api/users/42', ['Accept' => 'application/json']);
+        return new ServerRequest(
+            'GET',
+            new Uri('http://localhost:8080/api/users/42'),
+            Stream::empty(),
+            ['Accept' => 'application/json'],
+        );
     }
 
     /**
@@ -59,7 +67,7 @@ final class HttpBench
      */
     public function benchCreateLargeJsonResponse(): void
     {
-        Response::json(json_decode($this->jsonPayload, true));
+        Response::json($this->jsonPayload);
     }
 
     /**

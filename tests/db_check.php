@@ -1,8 +1,19 @@
 <?php
-require __DIR__.'/vendor/autoload.php';
 
-$conn = (require __DIR__.'/../bootstrap.php')->getContainer()
-    ->get(MonkeysLegion\Database\MySQL\Connection::class);
+declare(strict_types=1);
 
-$rows = $conn->pdo()->query('SELECT VERSION()')->fetchAll();
-print_r($rows);
+use MonkeysLegion\Database\Contracts\ConnectionInterface;
+use MonkeysLegion\Database\Types\DatabaseDriver;
+
+$container = require dirname(__DIR__) . '/bootstrap.php';
+$connection = $container->get(ConnectionInterface::class);
+if (!$connection instanceof ConnectionInterface) {
+    throw new RuntimeException('The configured database service is not a connection.');
+}
+
+$sql = match ($connection->getDriver()) {
+    DatabaseDriver::MySQL, DatabaseDriver::PostgreSQL => 'SELECT VERSION()',
+    DatabaseDriver::SQLite => 'SELECT sqlite_version()',
+};
+
+print_r($connection->query($sql)->fetchAll(PDO::FETCH_ASSOC));

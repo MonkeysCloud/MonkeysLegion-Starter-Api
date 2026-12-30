@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace Tests\Feature;
@@ -12,6 +13,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Tests\Support\HttpTestApplication;
+use Tests\Support\JsonResponse;
 
 /**
  * Base class for feature tests.
@@ -143,9 +145,7 @@ abstract class FeatureTestCase extends TestCase
         ResponseInterface $response,
         string $key,
     ): void {
-        $body = json_decode((string) $response->getBody(), true, 512, JSON_THROW_ON_ERROR);
-
-        $this->assertArrayHasKey($key, $body);
+        $this->assertArrayHasKey($key, JsonResponse::decode($response));
     }
 
     protected function assertResponseContains(

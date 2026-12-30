@@ -5,22 +5,29 @@ declare(strict_types=1);
 namespace App\Job;
 
 use App\Service\StarterAccountService;
+use App\Support\TypedService;
 use MonkeysLegion\Auth\Service\AccountAction;
+use MonkeysLegion\DI\Container;
 use MonkeysLegion\Mail\Message;
 use MonkeysLegion\Mail\TransportInterface;
 use MonkeysLegion\Mlc\Config;
-use MonkeysLegion\DI\Container;
 use MonkeysLegion\Queue\Contracts\DispatchableJobInterface;
 
 /** The queue carries the recipient and action, never the raw credential. */
 final readonly class SendAccountActionJob implements DispatchableJobInterface
 {
-    public function __construct(private string $email, private string $purpose) {}
+    public function __construct(private string $email, private string $purpose)
+    {
+    }
 
     public function handle(): void
     {
         $container = Container::instance();
-        $this->deliver($container->get(StarterAccountService::class), $container->get(TransportInterface::class), $container->get(Config::class));
+        $this->deliver(
+            TypedService::get($container, StarterAccountService::class),
+            TypedService::get($container, TransportInterface::class),
+            TypedService::get($container, Config::class),
+        );
     }
 
     public function deliver(StarterAccountService $accounts, TransportInterface $mail, Config $config): void

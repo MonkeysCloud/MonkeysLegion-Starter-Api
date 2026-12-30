@@ -1,8 +1,14 @@
 <?php
+
 declare(strict_types=1);
 
 namespace Tests\Performance\Benchmarks;
 
+use MonkeysLegion\Validation\Attributes\Email;
+use MonkeysLegion\Validation\Attributes\NotBlank;
+use MonkeysLegion\Validation\Attributes\Range;
+use MonkeysLegion\Validation\Attributes\Type;
+use MonkeysLegion\Validation\Attributes\Url;
 use MonkeysLegion\Validation\Validator;
 
 /**
@@ -11,42 +17,18 @@ use MonkeysLegion\Validation\Validator;
 final class ValidationBench
 {
     private Validator $validator;
-    private array $data5;
-    private array $data10;
-    private array $data20;
+    private ValidationData5 $data5;
+    private ValidationData10 $data10;
+    private ValidationData20 $data20;
+    private \stdClass $empty;
 
     public function __construct()
     {
         $this->validator = new Validator();
-
-        $this->data5 = [
-            'name'  => 'John Doe',
-            'email' => 'john@example.com',
-            'age'   => 30,
-            'city'  => 'NYC',
-            'phone' => '555-1234',
-        ];
-
-        $this->data10 = array_merge($this->data5, [
-            'address'  => '123 Main St',
-            'zip'      => '10001',
-            'country'  => 'USA',
-            'company'  => 'Acme Inc',
-            'website'  => 'https://example.com',
-        ]);
-
-        $this->data20 = array_merge($this->data10, [
-            'bio'      => 'Software developer',
-            'twitter'  => '@johndoe',
-            'github'   => 'johndoe',
-            'linkedin' => 'johndoe',
-            'salary'   => 75000,
-            'bonus'    => 5000,
-            'start_date' => '2024-01-15',
-            'department' => 'Engineering',
-            'level'    => 'Senior',
-            'remote'   => true,
-        ]);
+        $this->data5 = new ValidationData5();
+        $this->data10 = new ValidationData10();
+        $this->data20 = new ValidationData20();
+        $this->empty = new \stdClass();
     }
 
     /**
@@ -86,6 +68,75 @@ final class ValidationBench
      */
     public function benchValidateEmpty(): void
     {
-        $this->validator->validate([]);
+        $this->validator->validate($this->empty);
     }
+}
+
+class ValidationData5
+{
+    #[NotBlank]
+    public string $name = 'John Doe';
+
+    #[Email]
+    public string $email = 'john@example.com';
+
+    #[Range(min: 18, max: 120)]
+    public int $age = 30;
+
+    #[NotBlank]
+    public string $city = 'NYC';
+
+    #[NotBlank]
+    public string $phone = '555-1234';
+}
+
+class ValidationData10 extends ValidationData5
+{
+    #[NotBlank]
+    public string $address = '123 Main St';
+
+    #[NotBlank]
+    public string $zip = '10001';
+
+    #[NotBlank]
+    public string $country = 'USA';
+
+    #[NotBlank]
+    public string $company = 'Acme Inc';
+
+    #[Url]
+    public string $website = 'https://example.com';
+}
+
+final class ValidationData20 extends ValidationData10
+{
+    #[NotBlank]
+    public string $bio = 'Software developer';
+
+    #[NotBlank]
+    public string $twitter = '@johndoe';
+
+    #[NotBlank]
+    public string $github = 'johndoe';
+
+    #[NotBlank]
+    public string $linkedin = 'johndoe';
+
+    #[Range(min: 0, max: 1_000_000)]
+    public int $salary = 75000;
+
+    #[Range(min: 0, max: 1_000_000)]
+    public int $bonus = 5000;
+
+    #[NotBlank]
+    public string $startDate = '2024-01-15';
+
+    #[NotBlank]
+    public string $department = 'Engineering';
+
+    #[NotBlank]
+    public string $level = 'Senior';
+
+    #[Type('bool')]
+    public bool $remote = true;
 }

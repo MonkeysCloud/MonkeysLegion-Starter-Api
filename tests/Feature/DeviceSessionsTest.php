@@ -13,12 +13,15 @@ use MonkeysLegion\Auth\Service\JwtService;
 use MonkeysLegion\Database\Contracts\ConnectionInterface;
 use MonkeysLegion\Http\Message\Response;
 use MonkeysLegion\Router\Router;
+use MonkeysLegion\Session\SessionManager;
 use PDO;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Redis;
+use Tests\Support\JsonResponse;
+use Tests\Support\TestDatabase;
 
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState(false)]
@@ -103,7 +106,9 @@ final class DeviceSessionsTest extends FeatureTestCase
 
         $this->assertStatus($this->get(self::DEVICES, $this->csrfHeaders), 401);
         $this->assertStatus($this->get(self::DEVICES, $this->headers($phone['refresh_token'])), 401);
-        $legacy = $this->container->get(JwtService::class)->issueAccessToken(['sub' => 1, 'ver' => 1]);
+        $jwt = $this->container->get(JwtService::class);
+        self::assertInstanceOf(JwtService::class, $jwt);
+        $legacy = $jwt->issueAccessToken(['sub' => 1, 'ver' => 1]);
         $this->assertStatus($this->get(self::DEVICES, $this->headers($legacy)), 401);
 
         $devices = $this->devices($laptopHeaders);
@@ -126,10 +131,12 @@ final class DeviceSessionsTest extends FeatureTestCase
 
         $rotated = $this->refresh($phone['refresh_token']);
         $this->assertStatus($rotated, 200);
-        $rotatedPhone = json_decode((string) $rotated->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
+        $rotatedPhone = JsonResponse::tokens($rotated);
         self::assertSame($ids['Phone'], array_column($this->devices($phoneHeaders), 'id', 'user_agent')['Phone']);
 
-        $guard = $this->container->get(AuthManager::class)->guard('jwt');
+        $auth = $this->container->get(AuthManager::class);
+        self::assertInstanceOf(AuthManager::class, $auth);
+        $guard = $auth->guard('jwt');
         $phoneRequest = $this->createRequest('GET', self::DEVICES, $phoneHeaders);
         self::assertNotNull($guard->authenticate($phoneRequest));
         $revoked = $this->deleteRequest($phonePath, $laptopHeaders);
@@ -142,12 +149,12 @@ final class DeviceSessionsTest extends FeatureTestCase
         $this->assertStatus($this->refresh($rotatedPhone['refresh_token']), 401);
         self::assertSame([$ids['Laptop']], array_column($this->devices($laptopHeaders), 'id'));
         self::assertSame($otherDevices, $this->devices($otherHeaders));
-        self::assertSame(1, (int) $db->query('SELECT token_version FROM users WHERE id = 1')->fetchColumn());
+        self::assertSame(1, (int) TestDatabase::query($db, 'SELECT token_version FROM users WHERE id = 1')->fetchColumn());
 
         $this->assertStatus($this->refresh($laptop['refresh_token']), 200);
         $this->assertStatus($this->postParsedJson(self::AUTH . '/logout', [], $laptopHeaders), 204);
         $this->assertStatus($this->get(self::DEVICES, $laptopHeaders), 401);
-        self::assertSame(2, (int) $db->query('SELECT token_version FROM users WHERE id = 1')->fetchColumn());
+        self::assertSame(2, (int) TestDatabase::query($db, 'SELECT token_version FROM users WHERE id = 1')->fetchColumn());
         self::assertSame($otherDevices, $this->devices($otherHeaders));
     }
 
@@ -159,17 +166,23 @@ final class DeviceSessionsTest extends FeatureTestCase
         parent::setUp();
 
         // Test-only route to obtain the real synchronizer token from the active HTTP session.
-        $this->container->get(Router::class)->get('/fixture-device-csrf', static function (
-            ServerRequestInterface $request,
-        ): Response {
-            return Response::json(['token' => $request->getAttribute('session')->token()]);
+        $router = $this->container->get(Router::class);
+        self::assertInstanceOf(Router::class, $router);
+        $router->get('/fixture-device-csrf', static function (ServerRequestInterface $request): Response {
+            $session = $request->getAttribute('session');
+            self::assertInstanceOf(SessionManager::class, $session);
+            return Response::json(['token' => $session->token()]);
         });
         $response = $this->get('/fixture-device-csrf');
         $this->assertStatus($response, 200);
         $setCookie = $response->getHeaderLine('Set-Cookie');
-        self::assertSame(1, preg_match('/^ml_session=([a-f0-9]{40});/', $setCookie, $cookie));
-        $body = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
-        $this->csrfHeaders = ['Cookie' => 'ml_session=' . $cookie[1], 'X-CSRF-Token' => $body['token']];
+        if (preg_match('/^ml_session=([a-f0-9]{40});/', $setCookie, $cookie) !== 1) {
+            self::fail('Expected the fixture response to set a session cookie.');
+        }
+        $this->csrfHeaders = [
+            'Cookie' => 'ml_session=' . $cookie[1],
+            'X-CSRF-Token' => JsonResponse::stringField(JsonResponse::decode($response), 'token'),
+        ];
     }
 
     /** @return array<string, string> */
@@ -187,7 +200,7 @@ final class DeviceSessionsTest extends FeatureTestCase
             $this->csrfHeaders + ['User-Agent' => $agent],
         );
         $this->assertStatus($response, 200);
-        return json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
+        return JsonResponse::tokens($response);
     }
 
     private function refresh(string $token): ResponseInterface
@@ -204,14 +217,31 @@ final class DeviceSessionsTest extends FeatureTestCase
         $response = $this->get(self::DEVICES, $headers);
         $this->assertStatus($response, 200);
         self::assertStringContainsString('no-store', $response->getHeaderLine('Cache-Control'));
-        $devices = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR)['data'];
+        $devices = JsonResponse::data($response);
+        self::assertTrue(array_is_list($devices), 'Expected a list of devices.');
+        $validated = [];
         foreach ($devices as $device) {
-            self::assertEqualsCanonicalizing(
-                ['id', 'created_at', 'last_refreshed_at', 'expires_at', 'user_agent'],
-                array_keys($device),
-            );
+            self::assertDeviceShape($device);
+            $validated[] = $device;
         }
-        return $devices;
+        return $validated;
+    }
+
+    /** @phpstan-assert array{id: string, created_at: int, last_refreshed_at: int, expires_at: int, user_agent: ?string} $device */
+    private static function assertDeviceShape(mixed $device): void
+    {
+        self::assertIsArray($device);
+        self::assertEqualsCanonicalizing(
+            ['id', 'created_at', 'last_refreshed_at', 'expires_at', 'user_agent'],
+            array_keys($device),
+        );
+        self::assertIsString($device['id']);
+        self::assertIsInt($device['created_at']);
+        self::assertIsInt($device['last_refreshed_at']);
+        self::assertIsInt($device['expires_at']);
+        if ($device['user_agent'] !== null) {
+            self::assertIsString($device['user_agent']);
+        }
     }
 
     /**

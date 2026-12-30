@@ -1,11 +1,13 @@
 <?php
+
 declare(strict_types=1);
 
 namespace Tests\Performance\Benchmarks;
 
 use MonkeysLegion\DI\Container;
 use MonkeysLegion\DI\ContainerBuilder;
-use MonkeysLegion\DI\ContainerDumper;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 /**
  * Benchmark DI container service resolution.
@@ -17,14 +19,7 @@ final class ContainerBench
     public function __construct()
     {
         $builder = new ContainerBuilder();
-        $builder->set(SimpleService::class, fn() => new SimpleService());
-        $builder->set(DependentService::class, fn($c) => new DependentService($c->get(SimpleService::class)));
-        $builder->set(Logger::class, fn() => new EchoLogger(), );
-        $builder->set(ComplexService::class, fn($c) => new ComplexService(
-            $c->get(SimpleService::class),
-            $c->get(DependentService::class),
-            $c->get(Logger::class),
-        ));
+        $builder->bind(LoggerInterface::class, NullLogger::class);
 
         $this->container = $builder->build();
     }
@@ -74,24 +69,24 @@ final class ContainerBench
 
 final class SimpleService
 {
-    public function __construct() {}
+    public function __construct()
+    {
+    }
 }
 
 final class DependentService
 {
-    public function __construct(private SimpleService $dep) {}
-}
-
-final class EchoLogger
-{
-    public function log(string $msg): void {}
+    public function __construct(public readonly SimpleService $dependency)
+    {
+    }
 }
 
 final class ComplexService
 {
     public function __construct(
-        private SimpleService $a,
-        private DependentService $b,
-        private EchoLogger $c,
-    ) {}
+        public readonly SimpleService $simple,
+        public readonly DependentService $dependent,
+        public readonly LoggerInterface $logger,
+    ) {
+    }
 }

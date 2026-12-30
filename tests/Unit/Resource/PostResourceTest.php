@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace Tests\Unit\Resource;
@@ -9,6 +10,7 @@ use App\Resource\PostResource;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\JsonResponse;
 
 #[CoversClass(PostResource::class)]
 final class PostResourceTest extends TestCase
@@ -47,14 +49,16 @@ final class PostResourceTest extends TestCase
 
         $this->assertSame(10, $data['id']);
         $this->assertSame('posts', $data['type']);
-        $this->assertSame('Test Post', $data['attributes']['title']);
-        $this->assertSame('test-post', $data['attributes']['slug']);
-        $this->assertFalse($data['attributes']['is_published']);
-        $this->assertNull($data['attributes']['published_at']);
-        $this->assertArrayHasKey('excerpt', $data['attributes']);
-        $this->assertArrayHasKey('relationships', $data);
-        $this->assertSame(5, $data['relationships']['author']['id']);
-        $this->assertSame('users', $data['relationships']['author']['type']);
+        $attributes = JsonResponse::arrayField($data, 'attributes');
+        $this->assertSame('Test Post', $attributes['title']);
+        $this->assertSame('test-post', $attributes['slug']);
+        $this->assertFalse($attributes['is_published']);
+        $this->assertNull($attributes['published_at']);
+        $this->assertArrayHasKey('excerpt', $attributes);
+        $relationships = JsonResponse::arrayField($data, 'relationships');
+        $author = JsonResponse::arrayField($relationships, 'author');
+        $this->assertSame(5, $author['id']);
+        $this->assertSame('users', $author['type']);
     }
 
     #[Test]
@@ -64,8 +68,9 @@ final class PostResourceTest extends TestCase
         $post->publish();
         $data = PostResource::toArray($post);
 
-        $this->assertTrue($data['attributes']['is_published']);
-        $this->assertNotNull($data['attributes']['published_at']);
+        $attributes = JsonResponse::arrayField($data, 'attributes');
+        $this->assertTrue($attributes['is_published']);
+        $this->assertNotNull($attributes['published_at']);
     }
 
     #[Test]
@@ -74,7 +79,7 @@ final class PostResourceTest extends TestCase
         $response = PostResource::make($this->makePost());
 
         $this->assertSame(200, $response->getStatusCode());
-        $body = json_decode((string) $response->getBody(), true);
+        $body = JsonResponse::decode($response);
         $this->assertArrayHasKey('data', $body);
     }
 
@@ -84,8 +89,9 @@ final class PostResourceTest extends TestCase
         $posts = [$this->makePost(), $this->makePost()];
         $response = PostResource::collection($posts);
 
-        $body = json_decode((string) $response->getBody(), true);
-        $this->assertCount(2, $body['data']);
-        $this->assertSame(2, $body['meta']['total']);
+        $body = JsonResponse::decode($response);
+        $this->assertCount(2, JsonResponse::arrayField($body, 'data'));
+        $meta = JsonResponse::arrayField($body, 'meta');
+        $this->assertSame(2, $meta['total']);
     }
 }

@@ -6,11 +6,13 @@ namespace App\Service;
 
 use App\Providers\DeviceSessionsProvider;
 use Closure;
+use MonkeysLegion\Auth\Contract\AuthenticatableInterface;
 use MonkeysLegion\Auth\Contract\ChallengeReplayStoreInterface;
 use MonkeysLegion\Auth\Contract\TokenStorageInterface;
 use MonkeysLegion\Auth\Contract\TotpReplayStoreInterface;
 use MonkeysLegion\Auth\Contract\UserProviderInterface;
 use MonkeysLegion\Auth\DTO\AuthResult;
+use MonkeysLegion\Auth\DTO\TokenPair;
 use MonkeysLegion\Auth\Service\AuthService;
 use MonkeysLegion\Auth\Service\PasswordHasher;
 use MonkeysLegion\Auth\Storage\RedisTokenStorage;
@@ -31,6 +33,16 @@ use PDOStatement;
 use RuntimeException;
 use Throwable;
 
+/**
+ * @phpstan-import-type AccountRow from AccountTransaction
+ * @phpstan-type Actor array{int, int, non-empty-string}
+ * @phpstan-type LoginRow array{id: int|string, token_version: int|string, email_verified_at: ?string, two_factor_secret: ?string}
+ * @phpstan-type OwnerRow array{raw_handle: string, account_version: int|string}
+ * @phpstan-type CeremonyRow array{user_id: int|string, account_version: int|string, family_id: string}
+ * @phpstan-type ClaimedCeremony array{user_id: int|string, account_version: int|string, family_id: string, raw_handle: string}
+ * @phpstan-type OptionsResponse array{ticket: string, publicKey: array<string, mixed>}
+ * @phpstan-type CredentialSummary array{id: string, created_at: int}
+ */
 final readonly class ApiPasskeys
 {
     private const int TTL = 120;
@@ -45,7 +57,8 @@ final readonly class ApiPasskeys
         private TotpProvider $totp,
         private Encrypter $encrypter,
         private ChallengeReplayStoreInterface $replay,
-    ) {}
+    ) {
+    }
 
     public function origin(): ?string
     {
@@ -60,11 +73,13 @@ final readonly class ApiPasskeys
             && trim($this->config->getString('passkeys.rp_name') ?? '') !== '' ? $origin : null;
     }
 
+    /** @return OptionsResponse */
     public function beginLogin(string $email): array
     {
         $ticket = bin2hex(random_bytes(32));
         $digest = self::digest($ticket);
         $db = $this->db();
+        /** @var LoginRow|false $row */
         $row = self::query($db, 'SELECT id, token_version, email_verified_at, two_factor_secret FROM users WHERE email = ?', [$email])->fetch();
         if (is_array($row) && self::eligible($row)) {
             $owner = $this->owner($db, (int) $row['id']);
@@ -82,6 +97,10 @@ final readonly class ApiPasskeys
         ]];
     }
 
+    /**
+     * @param array<string, string> $assertion
+     * @return array<string, mixed>|null
+     */
     public function finishLogin(string $ticket, array $assertion): ?array
     {
         $db = $this->db();
@@ -99,7 +118,7 @@ final readonly class ApiPasskeys
         try {
             return AccountTransaction::run($db, function (PDO $db) use ($source, $id, $version, &$user, &$pair): ?array {
                 $row = $this->lock($db, $id);
-                if (!self::current($row, $version) || !self::eligible($row)
+                if ($row === null || (int) $row['token_version'] !== $version || !self::eligible($row)
                     || !$this->ownsActiveCredential($db, $id, $version, $source)) {
                     return null;
                 }
@@ -114,21 +133,30 @@ final readonly class ApiPasskeys
                 return AuthResult::success($user, $pair, 'jwt')->toArray();
             });
         } catch (Throwable $error) {
-            // Tokens remain private on both an uncertain Redis write and a failed SQL commit.
-            if ($user !== null && $pair?->familyId !== null) {
-                $this->auth->revokeTokenFamily($user, $pair->familyId);
-            }
+            $this->revokeUncommittedFamily($user, $pair);
             throw $error;
         }
     }
 
+    private function revokeUncommittedFamily(?AuthenticatableInterface $user, ?TokenPair $pair): void
+    {
+        // Tokens remain private on both an uncertain Redis write and a failed SQL commit.
+        if ($user !== null && $pair?->familyId !== null) {
+            $this->auth->revokeTokenFamily($user, $pair->familyId);
+        }
+    }
+
+    /**
+     * @param Actor $actor User ID, account version, and device family.
+     * @return OptionsResponse|null
+     */
     public function beginEnrollment(array $actor, #[\SensitiveParameter] string $password): ?array
     {
         [$id, $version, $family] = $actor;
         $db = $this->db();
         $row = AccountTransaction::run($db, function (PDO $db) use ($id, $version, $family, $password): ?array {
             $row = $this->lock($db, $id);
-            if (!self::current($row, $version) || !self::eligible($row) || !$this->active($id, $version, $family)
+            if ($row === null || (int) $row['token_version'] !== $version || !self::eligible($row) || !$this->active($id, $version, $family)
                 || !$this->passwords->verify($password, $row['password_hash'])) {
                 return null;
             }
@@ -139,8 +167,11 @@ final readonly class ApiPasskeys
             }
             $handle = $owner['raw_handle'] ?? bin2hex(random_bytes(16));
             if ($owner === null) {
-                self::query($db, 'INSERT INTO api_passkey_owners (user_id, tenant_id, rp_id, account_version, raw_handle, encoded_handle) VALUES (?, ?, ?, ?, ?, ?)',
-                    [$id, $this->tenant(), $this->rp(), $version, $handle, base64_encode($handle)]);
+                self::query(
+                    $db,
+                    'INSERT INTO api_passkey_owners (user_id, tenant_id, rp_id, account_version, raw_handle, encoded_handle) VALUES (?, ?, ?, ?, ?, ?)',
+                    [$id, $this->tenant(), $this->rp(), $version, $handle, base64_encode($handle)]
+                );
             }
             return [$handle, $row['email']];
         });
@@ -149,12 +180,20 @@ final readonly class ApiPasskeys
         }
         $ticket = bin2hex(random_bytes(32));
         $digest = self::digest($ticket);
-        $options = $this->verifier($db, $digest)->generateRegistrationOptions(new UserEntity($row[0], $row[1], $row[1]), userVerification: UserVerification::Required)->toArray();
-        $options['user']['id'] = base64_encode($options['user']['id']);
+        $registration = $this->verifier($db, $digest)->generateRegistrationOptions(new UserEntity($row[0], $row[1], $row[1]), userVerification: UserVerification::Required);
+        $options = $registration->toArray();
+        $user = $registration->user->toArray();
+        $user['id'] = base64_encode($registration->user->id);
+        $options['user'] = $user;
         $this->remember($db, $digest, $id, $version, 'enroll', $family);
         return ['ticket' => $ticket, 'publicKey' => $options];
     }
 
+    /**
+     * @param Actor $actor
+     * @param array<string, string> $attestation
+     * @return CredentialSummary|null
+     */
     public function finishEnrollment(array $actor, string $ticket, array $attestation): ?array
     {
         [$id, $version, $family] = $actor;
@@ -168,7 +207,7 @@ final readonly class ApiPasskeys
             AccountTransaction::run($db, function (PDO $db) use ($source, $id, $version, $family): void {
                 $row = $this->lock($db, $id);
                 $owner = $this->owner($db, $id);
-                if (!self::current($row, $version) || !self::eligible($row) || !$this->active($id, $version, $family)
+                if ($row === null || (int) $row['token_version'] !== $version || !self::eligible($row) || !$this->active($id, $version, $family)
                     || $owner === null || (int) $owner['account_version'] !== $version || $owner['raw_handle'] !== $source->userHandle) {
                     throw new InvalidAttestationException('Enrollment no longer authorized.');
                 }
@@ -178,12 +217,16 @@ final readonly class ApiPasskeys
         return self::summary($this->verifier($db, $digest, $register)->verifyRegistration($pending['raw_handle'], $attestation, UserVerification::Required));
     }
 
+    /**
+     * @param Actor $actor
+     * @return list<CredentialSummary>|null
+     */
     public function manage(array $actor, #[\SensitiveParameter] string $password, #[\SensitiveParameter] string $code, ?string $credential): ?array
     {
         [$id, $version, $family] = $actor;
         return AccountTransaction::run($this->db(), function (PDO $db) use ($id, $version, $family, $password, $code, $credential): ?array {
             $row = $this->lock($db, $id);
-            if (!self::current($row, $version) || !$this->active($id, $version, $family)
+            if ($row === null || (int) $row['token_version'] !== $version || !$this->active($id, $version, $family)
                 || !$this->passwords->verify($password, $row['password_hash']) || !$this->proveTotp($id, $row['two_factor_secret'], $code)) {
                 return null;
             }
@@ -199,8 +242,11 @@ final readonly class ApiPasskeys
             $this->tokens->removeAllForUser($id);
             self::query($db, 'UPDATE users SET token_version = token_version + 1 WHERE id = ?', [$id]);
             if ((int) $owner['account_version'] === $version && self::eligible($row)) {
-                self::query($db, 'UPDATE api_passkey_owners SET account_version = ? WHERE user_id = ? AND tenant_id = ? AND rp_id = ?',
-                    [$version + 1, $id, $this->tenant(), $this->rp()]);
+                self::query(
+                    $db,
+                    'UPDATE api_passkey_owners SET account_version = ? WHERE user_id = ? AND tenant_id = ? AND rp_id = ?',
+                    [$version + 1, $id, $this->tenant(), $this->rp()]
+                );
             }
             return [];
         });
@@ -224,6 +270,7 @@ final readonly class ApiPasskeys
         return $this->tokens instanceof RedisTokenStorage && $this->tokens->isFamilyActive($id, $version, $family);
     }
 
+    /** @return AccountRow|null */
     private function lock(PDO $db, int $id): ?array
     {
         if ($db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
@@ -233,14 +280,10 @@ final readonly class ApiPasskeys
         return AccountTransaction::lockUser($db, $id);
     }
 
-    private static function eligible(?array $row): bool
+    /** @param LoginRow $row */
+    private static function eligible(array $row): bool
     {
-        return $row !== null && $row['email_verified_at'] !== null && $row['two_factor_secret'] === null;
-    }
-
-    private static function current(?array $row, int $version): bool
-    {
-        return $row !== null && (int) $row['token_version'] === $version;
+        return $row['email_verified_at'] !== null && $row['two_factor_secret'] === null;
     }
 
     private function ownsActiveCredential(PDO $db, int $id, int $version, PublicKeyCredentialSource $source): bool
@@ -250,24 +293,37 @@ final readonly class ApiPasskeys
             && $this->credentials($db)->findById($source->credentialId)?->source->userHandle === $source->userHandle;
     }
 
+    /** @return OwnerRow|null */
     private function owner(PDO $db, int $id): ?array
     {
-        $row = self::query($db, 'SELECT raw_handle, account_version FROM api_passkey_owners WHERE user_id = ? AND tenant_id = ? AND rp_id = ?',
-            [$id, $this->tenant(), $this->rp()])->fetch(PDO::FETCH_ASSOC);
+        /** @var OwnerRow|false $row */
+        $row = self::query(
+            $db,
+            'SELECT raw_handle, account_version FROM api_passkey_owners WHERE user_id = ? AND tenant_id = ? AND rp_id = ?',
+            [$id, $this->tenant(), $this->rp()]
+        )->fetch(PDO::FETCH_ASSOC);
         return $row === false ? null : $row;
     }
 
     private function remember(PDO $db, string $digest, int $id, int $version, string $operation, string $family): void
     {
         self::query($db, 'DELETE FROM api_passkey_ceremonies WHERE expires_at <= ?', [time()]);
-        self::query($db, 'INSERT INTO api_passkey_ceremonies (digest, user_id, tenant_id, rp_id, account_version, operation, family_id, origin, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [$digest, $id, $this->tenant(), $this->rp(), $version, $operation, $family, $this->origin(), time() + self::TTL]);
+        self::query(
+            $db,
+            'INSERT INTO api_passkey_ceremonies (digest, user_id, tenant_id, rp_id, account_version, operation, family_id, origin, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [$digest, $id, $this->tenant(), $this->rp(), $version, $operation, $family, $this->origin(), time() + self::TTL]
+        );
     }
 
+    /**
+     * @param Actor|null $actor
+     * @return ClaimedCeremony|null
+     */
     private function claim(PDO $db, string $digest, string $operation, ?array $actor): ?array
     {
         $where = 'digest = ? AND tenant_id = ? AND rp_id = ? AND operation = ? AND origin = ? AND expires_at > ?';
         $params = [$digest, $this->tenant(), $this->rp(), $operation, $this->origin(), time()];
+        /** @var CeremonyRow|false $pending */
         $pending = self::query($db, 'SELECT user_id, account_version, family_id FROM api_passkey_ceremonies WHERE ' . $where, $params)->fetch(PDO::FETCH_ASSOC);
         $params[5] = time(); // Check expiry again at atomic deletion.
         if ($pending === false || ($actor !== null && [(int) $pending['user_id'], (int) $pending['account_version'], $pending['family_id']] !== $actor)
@@ -283,10 +339,14 @@ final readonly class ApiPasskeys
         $challenges = new PdoChallengeStorage($db, $this->tenant(), $this->rp());
         $challenges->purgeExpired();
         $credentials = $this->credentials($db);
-        return new WebAuthnService(new RelyingParty($this->rp(), $this->config->getString('passkeys.rp_name') ?? ''),
-            $register === null ? $credentials : new ApiPasskeyCredentials($credentials, $register), $challenges,
-            challengeTtl: self::TTL, allowedOrigins: [$this->origin() ?? throw new RuntimeException('Invalid origin.')],
-            challengeContext: 'starter.api.passkeys:' . $digest);
+        return new WebAuthnService(
+            new RelyingParty($this->rp(), $this->config->getString('passkeys.rp_name') ?? ''),
+            $register === null ? $credentials : new ApiPasskeyCredentials($credentials, $register),
+            $challenges,
+            challengeTtl: self::TTL,
+            allowedOrigins: [$this->origin() ?? throw new RuntimeException('Invalid origin.')],
+            challengeContext: 'starter.api.passkeys:' . $digest
+        );
     }
 
     private function credentials(PDO $db): PdoCredentialRepository
@@ -299,11 +359,17 @@ final readonly class ApiPasskeys
         $db = $this->connection->pdo();
         $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
         if (!in_array($driver, ['sqlite', 'mysql'], true) || $db->inTransaction()
-            || ($driver === 'sqlite' && (int) $db->query('PRAGMA foreign_keys')->fetchColumn() !== 1)
-            || ($driver === 'mysql' && (int) $db->query('SELECT @@session.foreign_key_checks')->fetchColumn() !== 1)) {
+            || ($driver === 'sqlite' && !self::foreignKeysEnabled($db, 'PRAGMA foreign_keys'))
+            || ($driver === 'mysql' && !self::foreignKeysEnabled($db, 'SELECT @@session.foreign_key_checks'))) {
             throw new RuntimeException('Passkeys require an independent transaction and foreign key checks.');
         }
         return $db;
+    }
+
+    private static function foreignKeysEnabled(PDO $db, string $sql): bool
+    {
+        $statement = $db->query($sql);
+        return $statement !== false && (int) $statement->fetchColumn() === 1;
     }
 
     private function loopbackFixture(string $origin, string $rp): bool
@@ -312,15 +378,26 @@ final readonly class ApiPasskeys
             && preg_match('/\Ahttps:\/\/localhost:[1-9][0-9]{0,4}\z/', $origin) === 1;
     }
 
-    private function rp(): string { return (string) parse_url($this->config->getString('passkeys.origin') ?? '', PHP_URL_HOST); }
-    private function tenant(): string { return $this->config->getString('passkeys.tenant_id') ?? ''; }
-    private static function digest(string $ticket): string { return hash('sha256', $ticket); }
+    private function rp(): string
+    {
+        return (string) parse_url($this->config->getString('passkeys.origin') ?? '', PHP_URL_HOST);
+    }
+    private function tenant(): string
+    {
+        return $this->config->getString('passkeys.tenant_id') ?? '';
+    }
+    private static function digest(string $ticket): string
+    {
+        return hash('sha256', $ticket);
+    }
 
+    /** @return CredentialSummary */
     private static function summary(PublicKeyCredentialSource $source): array
     {
         return ['id' => base64_encode($source->credentialId), 'created_at' => $source->createdAt];
     }
 
+    /** @param list<int|string|null> $params */
     private static function query(PDO $db, string $sql, array $params): PDOStatement
     {
         $stmt = $db->prepare($sql);

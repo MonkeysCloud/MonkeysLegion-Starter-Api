@@ -18,7 +18,8 @@ final readonly class AccountDeletionController
         private AuthService $auth,
         private AccountDeletion $deletion,
         private RateLimiterInterface $limiter,
-    ) {}
+    ) {
+    }
 
     #[Route('POST', '/api/v2/auth/account/delete', name: 'auth.account.delete')]
     public function submit(ServerRequestInterface $request): Response

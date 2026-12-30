@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace Tests\Performance\Benchmarks;
@@ -80,13 +81,13 @@ final class RoutingBench
         $collection = new RouteCollection();
 
         // Always add some standard routes
-        $collection->add('GET', '/health', fn() => null, 'health');
-        $collection->add('GET', '/', fn() => null, 'home');
+        $collection->add('GET', '/health', fn () => null, 'health');
+        $collection->add('GET', '/', fn () => null, 'home');
 
         for ($i = 0; $i < $count; $i++) {
-            $collection->add('GET', "/users/{id:\d+}", fn() => null, "users.show.{$i}");
-            $collection->add('POST', "/api/users", fn() => null, "api.users.create.{$i}");
-            $collection->add('GET', "/posts/{slug}", fn() => null, "posts.show.{$i}");
+            $collection->add('GET', "/users/{id:\d+}", fn () => null, "users.show.{$i}");
+            $collection->add('POST', "/api/users", fn () => null, "api.users.create.{$i}");
+            $collection->add('GET', "/posts/{slug}", fn () => null, "posts.show.{$i}");
         }
 
         $compiler = new RouteCompiler();

@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace Tests\Unit\Controller;
@@ -22,6 +23,8 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
+use Tests\Support\JsonResponse;
+use Tests\Support\TestDatabase;
 
 #[CoversClass(AuthController::class)]
 final class AuthControllerTest extends TestCase
@@ -65,8 +68,7 @@ final class AuthControllerTest extends TestCase
         $response = $controller->login(new ServerRequest()->withParsedBody(['email' => 'bad@test.com', 'password' => 'password1']));
 
         $this->assertSame(401, $response->getStatusCode());
-        $body = json_decode((string) $response->getBody(), true);
-        $this->assertSame('Invalid credentials', $body['error']);
+        $this->assertSame('Invalid credentials', JsonResponse::stringField(JsonResponse::decode($response), 'error'));
     }
 
     #[Test]
@@ -106,18 +108,17 @@ final class AuthControllerTest extends TestCase
         $response = $controller->login(new ServerRequest()->withParsedBody(['email' => 'test@test.com', 'password' => 'correct1']));
 
         $this->assertSame(200, $response->getStatusCode());
-        $body = json_decode((string) $response->getBody(), true);
-        $pair = $body['data']['tokens'];
+        $pair = JsonResponse::tokens($response);
         self::assertSame('no-store', $response->getHeaderLine('Cache-Control'));
         $request = new ServerRequest();
         $refresh = $controller->refresh($request->withParsedBody(['refresh_token' => $pair['refresh_token']]));
         self::assertSame(200, $refresh->getStatusCode());
-        $rotated = json_decode((string) $refresh->getBody(), true, flags: JSON_THROW_ON_ERROR)['data']['tokens'];
+        $rotated = JsonResponse::tokens($refresh);
         self::assertNotSame($pair['refresh_token'], $rotated['refresh_token']);
         self::assertSame(204, $controller->logout($request->withHeader('Authorization', 'Bearer ' . $rotated['access_token']))->getStatusCode());
         self::assertSame(401, $controller->refresh($request->withParsedBody(['refresh_token' => $rotated['refresh_token']]))->getStatusCode());
-        self::assertSame(2, (int) $db->query('SELECT token_version FROM users')->fetchColumn());
-        self::assertNotSame($user->password_hash, $db->query('SELECT password_hash FROM users')->fetchColumn());
+        self::assertSame(2, (int) TestDatabase::query($db, 'SELECT token_version FROM users')->fetchColumn());
+        self::assertNotSame($user->password_hash, TestDatabase::query($db, 'SELECT password_hash FROM users')->fetchColumn());
     }
 
     #[Test]
@@ -132,12 +133,14 @@ final class AuthControllerTest extends TestCase
 
         $controller = $this->makeController(repo: $repo);
         $response = $controller->register(new CreateUserRequest(
-            'taken@test.com', 'Name', 'password1',
+            'taken@test.com',
+            'Name',
+            'password1',
         ));
 
         $this->assertSame(422, $response->getStatusCode());
-        $body = json_decode((string) $response->getBody(), true);
-        $this->assertSame('Email already registered', $body['details']['email']);
+        $details = JsonResponse::arrayField(JsonResponse::decode($response), 'details');
+        $this->assertSame('Email already registered', JsonResponse::stringField($details, 'email'));
     }
 
     #[Test]
@@ -164,12 +167,13 @@ final class AuthControllerTest extends TestCase
         // Override createUser to return our prepared user
         $controller = $this->makeController($repo, $service);
         $response = $controller->register(new CreateUserRequest(
-            'new@test.com', 'New', 'password1',
+            'new@test.com',
+            'New',
+            'password1',
         ));
 
         $this->assertSame(201, $response->getStatusCode());
-        $body = json_decode((string) $response->getBody(), true);
-        $this->assertSame('new@test.com', $body['data']['email']);
+        $this->assertSame('new@test.com', JsonResponse::stringField(JsonResponse::data($response), 'email'));
     }
 
     #[Test]

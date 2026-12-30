@@ -23,7 +23,8 @@ final readonly class AccountActionController
         private QueueDispatcherInterface $queue,
         private RateLimiterInterface $limiter,
         private Config $config,
-    ) {}
+    ) {
+    }
 
     #[Route('POST', '/password/request', name: 'account.password.request')]
     public function requestPassword(ServerRequestInterface $request): Response

@@ -20,7 +20,8 @@ final readonly class AccountDeletion
         private TotpProvider $totp,
         private Encrypter $encrypter,
         private ChallengeReplayStoreInterface $replay,
-    ) {}
+    ) {
+    }
 
     public function delete(
         int $id,

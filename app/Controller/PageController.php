@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace App\Controller;
@@ -14,7 +15,8 @@ final class PageController
 {
     public function __construct(
         private readonly HomeController $home,
-    ) {}
+    ) {
+    }
 
     #[Route(
         methods: 'GET',
