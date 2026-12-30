@@ -47,6 +47,7 @@ final class PostControllerTest extends TestCase
     private function makeController(?PostRepository $repo = null): PostController
     {
         $repo = $repo ?? $this->createMock(PostRepository::class);
+        $repo->method('with')->with(['author'])->willReturnSelf();
         $service = new PostService(
             $repo,
             $this->createMock(EventDispatcherInterface::class),
