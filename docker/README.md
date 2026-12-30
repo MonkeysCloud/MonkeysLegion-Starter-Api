@@ -9,15 +9,13 @@ A complete Docker setup for local development and testing of the MonkeysLegion p
 
 ## Quick Start
 
-Copy the Docker settings from `.env.docker` into `.env` without overwriting existing application keys. Generate three independent random values (run `openssl rand -hex 32` three times) and set `JWT_SECRET`, `REDIS_PASSWORD`, and `MEILI_MASTER_KEY` in `.env`. Do not commit these values. Compose requires the Redis password and Meilisearch master key even for local use.
+From the project directory, prepare `.env` and start the stack:
 
 ```bash
-# Build and start the default services
-docker compose up -d --build
-
-# Generate the APP_KEY (first time only)
-docker compose exec app php bin/ml key:generate
+php bin/bootstrap-env.php --docker && docker compose up -d --build
 ```
+
+The bootstrap keeps existing secrets and applies Docker settings only to missing or unchanged example values. Review any custom settings against `.env.docker`. If Compose reports a missing secret, rerun the bootstrap from the project root, then check `docker compose config --quiet`. Never commit `.env` or share the output of `docker compose config` without `--quiet`.
 
 ## Service URLs
 

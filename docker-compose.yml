@@ -42,8 +42,8 @@ services:
         env_file:
             - .env
         environment:
-            REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
-            MEILISEARCH_KEY: ${MEILISEARCH_KEY:-${MEILI_MASTER_KEY:?Set MEILI_MASTER_KEY in .env}}
+            REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (run php bin/bootstrap-env.php --docker)}
+            MEILISEARCH_KEY: ${MEILISEARCH_KEY:-${MEILI_MASTER_KEY:?Set MEILI_MASTER_KEY in .env (run php bin/bootstrap-env.php --docker)}}
         depends_on:
             postgres:
                 condition: service_healthy
@@ -97,8 +97,8 @@ services:
         ports:
             - "127.0.0.1:6379:6379"
         environment:
-            REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
-        command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+            REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (run php bin/bootstrap-env.php --docker)}
+        command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (run php bin/bootstrap-env.php --docker)}"]
         volumes:
             - redis_data:/data
         healthcheck:
@@ -120,7 +120,7 @@ services:
         environment:
             MEILI_NO_ANALYTICS: "true"
             MEILI_ENV: production
-            MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?Set MEILI_MASTER_KEY in .env}
+            MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?Set MEILI_MASTER_KEY in .env (run php bin/bootstrap-env.php --docker)}
         volumes:
             - meili_data:/meili_data
         healthcheck:
