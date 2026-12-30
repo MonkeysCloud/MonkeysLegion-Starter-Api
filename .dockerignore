@@ -12,6 +12,8 @@ node_modules/
 docker/README.md
 docker-compose.yml
 .dockerignore
+.env
+.env.*
 
 # ── Cache & runtime (regenerated inside container) ───────────────────────────
 var/cache/*

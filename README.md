@@ -6,7 +6,9 @@ A PHP starter for JSON APIs with attribute-based routes, example users and posts
 
 ## Quick start
 
-Requires PHP 8.4+, Composer 2, and a supported database for persistence. The project requires MonkeysLegion `^2.4` and installs dependencies from Packagist.
+### Create the project
+
+Requires PHP 8.4+ and Composer 2. Start here for either local PHP or Docker.
 
 ```sh
 composer create-project monkeyscloud/monkeyslegion-starter-api my-app
@@ -17,7 +19,29 @@ Composer creates `.env` from `.env.example` if needed and generates separate ran
 
 For deployed environments, manage both secrets separately in your deployment configuration. Never commit `.env`.
 
-Set your database credentials in `.env` and prepare your application's schema using the [database guide](docs/guides/database.md). Run `composer serve` to start the local server on port 8000.
+### Run locally without Docker
+
+Configure `.env` for your database if you want to use features that need persistence.
+
+```sh
+composer serve
+```
+
+Open [http://localhost:8000](http://localhost:8000).
+
+### Run with Docker Compose
+
+After `composer create-project` and `cd my-app` above, start Docker Desktop (or Docker Engine with Compose v2), then run:
+
+```sh
+php bin/bootstrap-env.php --docker && docker compose up -d --build
+```
+
+The bootstrap fills in missing secrets, preserves existing keys, and switches untouched host service defaults to Docker defaults. It is safe to rerun. Review customized database or cache settings in `.env` before starting the stack. Do not commit `.env`.
+
+Open [http://localhost:8000](http://localhost:8000). If the app is still starting, run `docker compose logs -f app`. Use `docker compose down` to stop the stack without deleting data. See the [Docker guide](docker/README.md) for the service URLs and troubleshooting.
+
+For database-backed API endpoints, prepare your schema using the [database guide](docs/guides/database.md).
 
 ## What’s included
 
