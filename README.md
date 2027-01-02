@@ -68,7 +68,7 @@ For optional source rewrites, install [MonkeysLegion Rector 1.x](https://packagi
 
 Run `composer check` for PSR-12 style, PHPStan level 9, and PHPUnit. Use `composer cs-fix` to apply formatting. Enable PDO SQLite for the SQLite tests. CI also tests and audits the lowest and highest Composer resolutions on PHP 8.4 and 8.5.
 
-See the [local guides](docs/index.md), [versioned docs and `llms.txt`](https://monkeyscloud.github.io/MonkeysLegion-Skeleton/llms.txt) and [security reporting policy](SECURITY.md). This project is [MIT licensed](LICENSE).
+See the [agent instructions](AGENTS.md), [local guides](docs/index.md), [versioned docs and `llms.txt`](https://monkeyscloud.github.io/MonkeysLegion-Skeleton/llms.txt) and [security reporting policy](SECURITY.md). This project is [MIT licensed](LICENSE).
 
 ## Optional SQS, CSV, SMS, and push
 
